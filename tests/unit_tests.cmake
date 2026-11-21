@@ -12,6 +12,16 @@ set_tests_properties(host_libretro_state_memory PROPERTIES
     PASS_REGULAR_EXPRESSION "state memory: all checks passed"
     FAIL_REGULAR_EXPRESSION "FAIL|${TEST_CORE_ERRORS}")
 
+# Rollback netplay's engine: late inputs replayed, the end state exact.
+add_executable(host_libretro_rollback_test tests/rollback_test.cpp)
+target_link_libraries(host_libretro_rollback_test PRIVATE host_libretro)
+multitap_set_project_flags(host_libretro_rollback_test)
+add_test(NAME host_libretro_rollback
+         COMMAND host_libretro_rollback_test $<TARGET_FILE:test_core>)
+set_tests_properties(host_libretro_rollback PROPERTIES
+    PASS_REGULAR_EXPRESSION "rollback: all checks passed"
+    FAIL_REGULAR_EXPRESSION "FAIL|${TEST_CORE_ERRORS}")
+
 # The callbacks' own-thread log (once, not per sample) and a long text answer's
 # cut at a UTF-8 character. POSIX only (stderr is redirected with dup2).
 if(NOT WIN32)
