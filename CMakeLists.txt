@@ -24,6 +24,7 @@ add_library(host_libretro STATIC
     src/libretro_subsystem.cpp
     src/libretro_link_session.cpp
     src/libretro_netpacket.cpp
+    src/libretro_rollback.cpp
 )
 
 target_include_directories(host_libretro PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
