@@ -8,6 +8,7 @@
 // Usage: host_libretro_state_memory_test <test core>
 // Exit code 0 = all checks passed. Each failure is printed.
 
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -61,6 +62,11 @@ static uint32_t ram_frame(LibretroHost* host)
     return frame;
 }
 
+static size_t huge_state_size(void)
+{
+    return SIZE_MAX / 2;
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 2)
@@ -89,6 +95,16 @@ int main(int argc, char** argv)
     check(ram_frame(host) == 15, "ran on");
     check(libretro_host_unserialize(host, state.data(), state.size()) && ram_frame(host) == 10,
           "state loaded from memory: the RAM is back");
+
+    // A core that reports an absurd state size: no state, no allocation attempt
+    // (before the cap this resized a vector to the size and terminated).
+    size_t (*real_size)(void) = host->core.retro_serialize_size;
+    host->core.retro_serialize_size = huge_state_size;
+    std::vector<uint8_t> none;
+    check(libretro_host_state_size(host) == 0, "an absurd state size reads as no states");
+    check(!libretro_host_serialize(host, &none), "serialize refused for an absurd size");
+    host->core.retro_serialize_size = real_size;
+    check(libretro_host_state_size(host) == 8, "the real size is back");
 
     // Hidden frames: no picture copied.
     uint64_t pictures = host->stats.video_frames;

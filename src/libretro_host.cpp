@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <new>
 
 #include "host_fs.h"
 #include "host_log.h"
@@ -611,7 +612,14 @@ bool libretro_host_state_path(const LibretroHost* host, uint32_t slot, char* out
     return game_file_path(host, host->states_directory, extension, out, out_size);
 }
 
-// The core's state size, or 0 if it can't save states (or nothing runs).
+// The largest state we accept from a core. The size comes from the core: a
+// broken or hostile one could report gigabytes, and the allocation would
+// abort the frontend (exceptions are off). Real states are a few MiB, the
+// largest (PSP, Dolphin class) well under this.
+constexpr size_t LIBRETRO_STATE_SIZE_MAX = 512u * 1024u * 1024u;
+
+// The core's state size, or 0 if it can't save states (or nothing runs, or
+// the size is beyond LIBRETRO_STATE_SIZE_MAX: then it is treated as "can't").
 static size_t state_size(LibretroHost* host)
 {
     if (!host->game_loaded)
@@ -621,6 +629,12 @@ static size_t state_size(LibretroHost* host)
     host_enter(host);
     size_t size = host->core.retro_serialize_size();
     host_leave(host);
+    if (size > LIBRETRO_STATE_SIZE_MAX)
+    {
+        host_log(LogLevel::error, "Savestate: the core reports a state of %zu bytes, more than the %zu allowed; no states",
+                 size, LIBRETRO_STATE_SIZE_MAX);
+        return 0;
+    }
     return size;
 }
 
@@ -639,7 +653,12 @@ bool libretro_host_save_state(LibretroHost* host, uint32_t slot)
         return false;
     }
 
-    uint8_t* buffer = new uint8_t[size];
+    uint8_t* buffer = new (std::nothrow) uint8_t[size];
+    if (buffer == nullptr)
+    {
+        host_log(LogLevel::error, "Savestate: out of memory for a state of %zu bytes", size);
+        return false;
+    }
     host_enter(host);
     bool serialized = host->core.retro_serialize(buffer, size);
     host_leave(host);
