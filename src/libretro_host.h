@@ -216,6 +216,9 @@ struct LibretroMemoryFile
     unsigned type = 0;                              // retro_get_memory_data(type)
     char     label[LIBRETRO_MEMORY_LABEL_MAX] = {}; // for the log: "SRAM", "Game Boy ROM .sav"
     char     path[LIBRETRO_PATH_MAX] = {};
+    // The file exists but could not be read at load: the core holds blank RAM,
+    // and saving would overwrite the player's real save with it.
+    bool     skip_save = false;
 };
 
 // One content file of a subsystem start (libretro_host_load_game_special).

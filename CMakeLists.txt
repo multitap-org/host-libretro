@@ -371,6 +371,16 @@ if(MULTITAP_BUILD_TESTS)
                  COMMAND libretro_core_info --data-dir "${SRAM_BAD_DIR}" --frames 1 $<TARGET_FILE:test_libretro>)
         set_tests_properties(host_libretro_sram_corrupted PROPERTIES PASS_REGULAR_EXPRESSION "save RAM: CORRUPTED")
 
+        # An .srm that exists but cannot be read (here: a directory in its place)
+        # must not be written over with blank RAM at unload: the run says it skips it.
+        set(SRAM_UNREADABLE_DIR "${CMAKE_CURRENT_BINARY_DIR}/sram-unreadable-test")
+        file(MAKE_DIRECTORY "${SRAM_UNREADABLE_DIR}/saves/test/test.srm")
+        add_test(NAME host_libretro_sram_unreadable
+                 COMMAND libretro_core_info --data-dir "${SRAM_UNREADABLE_DIR}" --frames 1 $<TARGET_FILE:test_libretro>)
+        set_tests_properties(host_libretro_sram_unreadable PROPERTIES
+            PASS_REGULAR_EXPRESSION "could not be read; it will not be saved.*not writing [^\n]*test\\.srm"
+            FAIL_REGULAR_EXPRESSION "SRAM: wrote")
+
         # Savestates: save slot 3 after 50 frames, load it in a new run: the
         # core must be back at frame 50; an empty slot must be refused.
         set(STATE_DIR "${CMAKE_CURRENT_BINARY_DIR}/state-test")

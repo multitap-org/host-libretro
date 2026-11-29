@@ -525,7 +525,7 @@ static void load_memory_regions(LibretroHost* host)
 {
     for (size_t i = 0; i < host->memory_files.size(); i++)
     {
-        const LibretroMemoryFile* file = &host->memory_files[i];
+        LibretroMemoryFile* file = &host->memory_files[i];
         size_t size = 0;
         void* data = memory_region(host, file->type, &size);
         if (data == nullptr)
@@ -542,6 +542,12 @@ static void load_memory_regions(LibretroHost* host)
         size_t file_size = 0;
         if (!host_fs_read_file(file->path, &file_data, &file_size))
         {
+            // The file is there but unreadable (locked, no permission): the core
+            // runs on blank RAM. Saving at unload would replace the real save
+            // with that blank RAM, so this region is not saved this session.
+            file->skip_save = true;
+            host_log(LogLevel::error, "%s: %s exists but could not be read; it will not be saved this session", file->label,
+                     file->path);
             continue;
         }
         // Sizes can legitimately differ (core update, another core's file):
@@ -575,6 +581,11 @@ bool libretro_host_save_memory(LibretroHost* host)
         void* data = memory_region(host, file->type, &size);
         if (data == nullptr)
         {
+            continue;
+        }
+        if (file->skip_save)
+        {
+            host_log(LogLevel::warning, "%s: not writing %s (it could not be read at load)", file->label, file->path);
             continue;
         }
         if (host_fs_write_file(file->path, data, size))
