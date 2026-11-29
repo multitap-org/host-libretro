@@ -14,6 +14,11 @@ bool libretro_audio_append(LibretroAudioBuffer* buffer, const int16_t* samples, 
         return true;
     }
 
+    if (frame_count > LIBRETRO_AUDIO_MAX_APPEND_FRAMES)
+    {
+        return false;
+    }
+
     size_t needed = buffer->frames + frame_count;
     if (needed > buffer->capacity_frames)
     {

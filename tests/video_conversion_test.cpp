@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
+#include <vector>
 
 #include "libretro_video.h"
 
@@ -103,6 +105,39 @@ int main()
         check(!libretro_video_store_frame(&frame, buffer, 2, 2, 8, static_cast<retro_pixel_format>(77), false), "bad format refused");
         check(frame.serial == serial_before, "refused frames don't count");
         check_pixel(&frame, 1, 1, 0xFFFFFFFFu, "refused frames leave the old image");
+    }
+
+    // --- A side beyond the cap is refused before any buffer is sized from it.
+    {
+        std::vector<uint8_t> wide(static_cast<size_t>(LIBRETRO_VIDEO_MAX_SIDE + 1) * 4u);
+        check(!libretro_video_store_frame(&frame, wide.data(), LIBRETRO_VIDEO_MAX_SIDE + 1, 1, wide.size(),
+                                          RETRO_PIXEL_FORMAT_XRGB8888, false), "a width beyond the cap is refused");
+        check(!libretro_video_store_frame(&frame, wide.data(), 1, LIBRETRO_VIDEO_MAX_SIDE + 1, 4,
+                                          RETRO_PIXEL_FORMAT_XRGB8888, false), "a height beyond the cap is refused");
+    }
+
+    // --- av_info numbers from the core: non-finite timing becomes "no value", sizes are clamped.
+    {
+        retro_system_av_info info = {};
+        info.geometry.base_width  = 4000000000u;
+        info.geometry.base_height = 240;
+        info.geometry.max_width   = 4000000000u;
+        info.geometry.max_height  = 240;
+        info.geometry.aspect_ratio = std::numeric_limits<float>::quiet_NaN();
+        info.timing.fps           = std::numeric_limits<double>::quiet_NaN();
+        info.timing.sample_rate   = -48000.0;
+        libretro_av_info_sanitize(&info);
+        check(info.geometry.base_width == LIBRETRO_VIDEO_MAX_SIDE && info.geometry.max_width == LIBRETRO_VIDEO_MAX_SIDE,
+              "av_info: sizes clamped");
+        check(info.geometry.base_height == 240, "av_info: a sane size stays");
+        check(info.geometry.aspect_ratio == 0.0f, "av_info: NaN aspect becomes 0");
+        check(info.timing.fps == 0.0 && info.timing.sample_rate == 0.0, "av_info: NaN fps and negative rate become 0");
+        info.timing.fps = 59.94;
+        info.timing.sample_rate = 44100.0;
+        info.geometry.aspect_ratio = 1.3333f;
+        libretro_av_info_sanitize(&info);
+        check(info.timing.fps == 59.94 && info.timing.sample_rate == 44100.0 && info.geometry.aspect_ratio == 1.3333f,
+              "av_info: good numbers are untouched");
     }
 
     // --- Growing: a bigger frame reallocates.

@@ -1,5 +1,6 @@
 #include "libretro_video.h"
 
+#include <cmath>
 #include <cstring>
 #include <new>
 
@@ -87,6 +88,11 @@ bool libretro_video_store_frame(LibretroVideoFrame* frame, const void* source, u
     {
         return false;
     }
+    // Width and height are the core's: bound them before they size a buffer.
+    if (width > LIBRETRO_VIDEO_MAX_SIDE || height > LIBRETRO_VIDEO_MAX_SIDE)
+    {
+        return false;
+    }
 
     size_t stored_bytes_per_pixel = native ? source_bytes_per_pixel : 4u;
     size_t row_bytes = static_cast<size_t>(width) * stored_bytes_per_pixel;
@@ -143,6 +149,28 @@ bool libretro_video_store_frame(LibretroVideoFrame* frame, const void* source, u
     frame->bytes_per_pixel = static_cast<unsigned>(stored_bytes_per_pixel);
     frame->serial++;
     return true;
+}
+
+static unsigned clamp_side(unsigned side)
+{
+    return side > LIBRETRO_VIDEO_MAX_SIDE ? LIBRETRO_VIDEO_MAX_SIDE : side;
+}
+
+// NaN, infinity and negative numbers all become 0 ("no value").
+static double finite_or_zero(double value)
+{
+    return (std::isfinite(value) && value > 0.0) ? value : 0.0;
+}
+
+void libretro_av_info_sanitize(retro_system_av_info* info)
+{
+    info->geometry.base_width  = clamp_side(info->geometry.base_width);
+    info->geometry.base_height = clamp_side(info->geometry.base_height);
+    info->geometry.max_width   = clamp_side(info->geometry.max_width);
+    info->geometry.max_height  = clamp_side(info->geometry.max_height);
+    info->geometry.aspect_ratio = static_cast<float>(finite_or_zero(static_cast<double>(info->geometry.aspect_ratio)));
+    info->timing.fps         = finite_or_zero(info->timing.fps);
+    info->timing.sample_rate = finite_or_zero(info->timing.sample_rate);
 }
 
 void libretro_video_free(LibretroVideoFrame* frame)

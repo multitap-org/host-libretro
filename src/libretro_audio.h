@@ -20,8 +20,14 @@ struct LibretroAudioBuffer
     size_t   capacity_frames = 0;         // allocated size of `samples`, in stereo frames
 };
 
+// The most frames one append may carry. The count comes from the core; a
+// garbage one would overflow the size arithmetic. One retro_run never needs
+// more than a second of audio (48000 frames): 1 << 20 is far beyond.
+constexpr size_t LIBRETRO_AUDIO_MAX_APPEND_FRAMES = 1u << 20;
+
 // Appends `frame_count` stereo frames (frame_count * 2 int16 values), growing
-// the buffer if needed. Returns false only if the allocation failed; nothing
+// the buffer if needed. Returns false if the allocation failed or frame_count is
+// beyond LIBRETRO_AUDIO_MAX_APPEND_FRAMES; nothing
 // is appended then.
 bool libretro_audio_append(LibretroAudioBuffer* buffer, const int16_t* samples, size_t frame_count);
 

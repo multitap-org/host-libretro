@@ -323,6 +323,7 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
             host->av_info.geometry.base_width   = geometry->base_width;
             host->av_info.geometry.base_height  = geometry->base_height;
             host->av_info.geometry.aspect_ratio = geometry->aspect_ratio;
+            libretro_av_info_sanitize(&host->av_info);
             std::snprintf(note, note_size, "%ux%u, aspect %.4f", geometry->base_width, geometry->base_height,
                           static_cast<double>(geometry->aspect_ratio));
             return EnvironmentResult::handled;
@@ -335,6 +336,7 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
                 return null_data(note, note_size);
             }
             host->av_info = *static_cast<const retro_system_av_info*>(data);
+            libretro_av_info_sanitize(&host->av_info);
             std::snprintf(note, note_size, "%ux%u @ %.3f fps", host->av_info.geometry.base_width,
                           host->av_info.geometry.base_height, host->av_info.timing.fps);
             return EnvironmentResult::handled;

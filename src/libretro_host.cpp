@@ -919,6 +919,7 @@ static void game_loaded(LibretroHost* host)
     host->av_info = retro_system_av_info{};
     host->core.retro_get_system_av_info(&host->av_info);
     host_leave(host);
+    libretro_av_info_sanitize(&host->av_info);
 
     load_memory_regions(host);
     apply_port_devices(host);

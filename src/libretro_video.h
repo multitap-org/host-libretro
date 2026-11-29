@@ -20,6 +20,12 @@
 
 #include "libretro.h"
 
+// The largest frame side we accept from a core, in pixels. The numbers come
+// from the core; without a bound, width * height * 4 can wrap a 32-bit size_t
+// (buffer smaller than the copy) or ask for gigabytes. 16384 is above any
+// real output (8K is 7680) and keeps one frame under 1 GiB.
+constexpr unsigned LIBRETRO_VIDEO_MAX_SIDE = 16384;
+
 struct LibretroVideoFrame
 {
     uint8_t* pixels          = nullptr;   // height rows of width * bytes_per_pixel bytes, tightly packed
@@ -44,5 +50,11 @@ unsigned libretro_video_bytes_per_pixel(retro_pixel_format format);
 // bad format, a bad size or an allocation failure.
 bool libretro_video_store_frame(LibretroVideoFrame* frame, const void* source, unsigned width, unsigned height,
                                 size_t source_pitch, retro_pixel_format format, bool native);
+
+// Makes the numbers a core gave in retro_system_av_info safe to use: sizes
+// clamped to LIBRETRO_VIDEO_MAX_SIDE; an aspect ratio, fps or sample rate that
+// is NaN, infinite or negative becomes 0, which the frontends already read as
+// "no value" (aspect <= 0: use width / height; fps <= 0: core not running).
+void libretro_av_info_sanitize(retro_system_av_info* info);
 
 void libretro_video_free(LibretroVideoFrame* frame);

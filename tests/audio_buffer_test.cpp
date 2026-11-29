@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <vector>
 
 #include "libretro_audio.h"
 
@@ -49,6 +50,14 @@ int main()
     // --- Empty append is a no-op and doesn't allocate.
     check(libretro_audio_append(&buffer, nullptr, 0), "empty append succeeds");
     check(buffer.frames == 0 && buffer.samples == nullptr, "empty append stores nothing");
+
+    // --- A garbage frame count from the core is refused, nothing is read or stored.
+    {
+        std::vector<int16_t> big((LIBRETRO_AUDIO_MAX_APPEND_FRAMES + 1) * 2);
+        check(!libretro_audio_append(&buffer, big.data(), LIBRETRO_AUDIO_MAX_APPEND_FRAMES + 1),
+              "an append beyond the cap is refused");
+        check(buffer.frames == 0, "a refused append stores nothing");
+    }
 
     // --- One frame at a time (audio_sample), past the first allocation, so growth
     // must keep what was already there.
