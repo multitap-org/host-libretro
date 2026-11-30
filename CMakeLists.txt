@@ -11,6 +11,7 @@ add_library(host_libretro STATIC
     src/libretro_core.cpp
     src/libretro_host.cpp
     src/libretro_host_callbacks.cpp
+    src/libretro_host_peek.cpp
     src/libretro_environment.cpp
     src/libretro_environment_names.cpp
     src/libretro_video.cpp
