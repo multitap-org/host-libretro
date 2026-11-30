@@ -1,7 +1,7 @@
 // The host's current instance (the one thread_local pointer) and every callback handed
 // to the core: environment, video, audio, input poll and state, rumble. The input
-// state callback answers from host->input (libretro_input.h has what a core says
-// about its input). The rest of the host: libretro_host.cpp (load, unload, run),
+// state callback answers from host->input through libretro_input_read
+// (libretro_input.cpp). The rest of the host: libretro_host.cpp (load, unload, run),
 // libretro_host_files.cpp, libretro_host_states.cpp, libretro_host_events.cpp,
 // libretro_host_peek.cpp; what they share is in libretro_host_internal.h.
 
@@ -171,108 +171,6 @@ void RETRO_CALLCONV libretro_host_input_poll_callback(void)
     }
 }
 
-static int16_t joypad_state(const LibretroInputState* input, unsigned port, unsigned id)
-{
-    if (id == RETRO_DEVICE_ID_JOYPAD_MASK)
-    {
-        // All 16 buttons at once (we answered yes to GET_INPUT_BITMASKS).
-        // int16_t holds 16 bits; the core reads them back as a bitmask.
-        return static_cast<int16_t>(input->joypad_buttons[port]);
-    }
-    if (id < 16)
-    {
-        return (input->joypad_buttons[port] & (1u << id)) != 0 ? 1 : 0;
-    }
-    return 0;
-}
-
-static int16_t analog_state(const LibretroInputState* input, unsigned port, unsigned index, unsigned id)
-{
-    if ((index == RETRO_DEVICE_INDEX_ANALOG_LEFT || index == RETRO_DEVICE_INDEX_ANALOG_RIGHT) &&
-        (id == RETRO_DEVICE_ID_ANALOG_X || id == RETRO_DEVICE_ID_ANALOG_Y))
-    {
-        return input->analog[port][index][id];
-    }
-    if (index == RETRO_DEVICE_INDEX_ANALOG_BUTTON && id < 16)
-    {
-        // Analog buttons: we only have digital ones, so it's fully pressed or not.
-        return (input->joypad_buttons[port] & (1u << id)) != 0 ? 0x7fff : 0;
-    }
-    return 0;
-}
-
-static bool cursor_button(const LibretroCursorState* cursor, LibretroCursorButton button)
-{
-    return (cursor->buttons & (1u << static_cast<unsigned>(button))) != 0;
-}
-
-// The pointer: one touch, the cursor's (pressed with its left button).
-static int16_t pointer_state(const LibretroInputState* input, unsigned port, unsigned index, unsigned id)
-{
-    const LibretroCursorState* cursor = &input->cursor[port];
-    bool pressed = cursor_button(cursor, LibretroCursorButton::left) && !cursor->off_screen;
-    if (id == RETRO_DEVICE_ID_POINTER_COUNT)
-    {
-        return pressed ? 1 : 0;
-    }
-    if (index != 0)
-    {
-        return 0;
-    }
-    switch (id)
-    {
-        case RETRO_DEVICE_ID_POINTER_X:          return cursor->off_screen ? -0x8000 : cursor->x;
-        case RETRO_DEVICE_ID_POINTER_Y:          return cursor->off_screen ? -0x8000 : cursor->y;
-        case RETRO_DEVICE_ID_POINTER_PRESSED:    return pressed ? 1 : 0;
-        case RETRO_DEVICE_ID_POINTER_IS_OFFSCREEN: return cursor->off_screen ? 1 : 0;
-        default:                                 return 0;
-    }
-}
-
-static int16_t mouse_state(const LibretroInputState* input, unsigned port, unsigned id)
-{
-    const LibretroCursorState* cursor = &input->cursor[port];
-    switch (id)
-    {
-        case RETRO_DEVICE_ID_MOUSE_X:         return cursor->mouse_dx;
-        case RETRO_DEVICE_ID_MOUSE_Y:         return cursor->mouse_dy;
-        case RETRO_DEVICE_ID_MOUSE_LEFT:      return cursor_button(cursor, LibretroCursorButton::left) ? 1 : 0;
-        case RETRO_DEVICE_ID_MOUSE_RIGHT:     return cursor_button(cursor, LibretroCursorButton::right) ? 1 : 0;
-        case RETRO_DEVICE_ID_MOUSE_MIDDLE:    return cursor_button(cursor, LibretroCursorButton::middle) ? 1 : 0;
-        case RETRO_DEVICE_ID_MOUSE_WHEELUP:   return cursor_button(cursor, LibretroCursorButton::wheel_up) ? 1 : 0;
-        case RETRO_DEVICE_ID_MOUSE_WHEELDOWN: return cursor_button(cursor, LibretroCursorButton::wheel_down) ? 1 : 0;
-        default:                              return 0;
-    }
-}
-
-// The lightgun: the cursor on the screen, its trigger, reload (aimed off the
-// screen while reloading) and other buttons; its d-pad from the RetroPad.
-static int16_t lightgun_state(const LibretroInputState* input, unsigned port, unsigned id)
-{
-    const LibretroCursorState* cursor = &input->cursor[port];
-    bool reload = cursor_button(cursor, LibretroCursorButton::reload);
-    bool off = cursor->off_screen || reload;
-    uint16_t pad = input->joypad_buttons[port];
-    switch (id)
-    {
-        case RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X:     return off ? -0x8000 : cursor->x;
-        case RETRO_DEVICE_ID_LIGHTGUN_SCREEN_Y:     return off ? -0x8000 : cursor->y;
-        case RETRO_DEVICE_ID_LIGHTGUN_IS_OFFSCREEN: return off ? 1 : 0;
-        case RETRO_DEVICE_ID_LIGHTGUN_TRIGGER:      return cursor_button(cursor, LibretroCursorButton::left) || reload ? 1 : 0;
-        case RETRO_DEVICE_ID_LIGHTGUN_RELOAD:       return reload ? 1 : 0;
-        case RETRO_DEVICE_ID_LIGHTGUN_AUX_A:        return cursor_button(cursor, LibretroCursorButton::gun_aux_a) ? 1 : 0;
-        case RETRO_DEVICE_ID_LIGHTGUN_AUX_B:        return cursor_button(cursor, LibretroCursorButton::gun_aux_b) ? 1 : 0;
-        case RETRO_DEVICE_ID_LIGHTGUN_AUX_C:        return cursor_button(cursor, LibretroCursorButton::gun_aux_c) ? 1 : 0;
-        case RETRO_DEVICE_ID_LIGHTGUN_START:        return cursor_button(cursor, LibretroCursorButton::gun_start) ? 1 : 0;
-        case RETRO_DEVICE_ID_LIGHTGUN_SELECT:       return cursor_button(cursor, LibretroCursorButton::gun_select) ? 1 : 0;
-        case RETRO_DEVICE_ID_LIGHTGUN_DPAD_UP:      return (pad >> RETRO_DEVICE_ID_JOYPAD_UP) & 1;
-        case RETRO_DEVICE_ID_LIGHTGUN_DPAD_DOWN:    return (pad >> RETRO_DEVICE_ID_JOYPAD_DOWN) & 1;
-        case RETRO_DEVICE_ID_LIGHTGUN_DPAD_LEFT:    return (pad >> RETRO_DEVICE_ID_JOYPAD_LEFT) & 1;
-        case RETRO_DEVICE_ID_LIGHTGUN_DPAD_RIGHT:   return (pad >> RETRO_DEVICE_ID_JOYPAD_RIGHT) & 1;
-        default:                                    return 0;   // the old relative X / Y: unused by current cores
-    }
-}
-
 static bool RETRO_CALLCONV set_rumble_state_callback(unsigned port, enum retro_rumble_effect effect, uint16_t strength)
 {
     LibretroHost* host = g_current_host;
@@ -297,16 +195,5 @@ int16_t RETRO_CALLCONV libretro_host_input_state_callback(unsigned port, unsigne
         return 0;
     }
 
-    // Cores may ask for subclassed devices (e.g. a specific pad type); the low bits are the base device.
-    switch (device & RETRO_DEVICE_MASK)
-    {
-        case RETRO_DEVICE_JOYPAD:  return joypad_state(&host->input, port, id);
-        case RETRO_DEVICE_ANALOG:  return analog_state(&host->input, port, index, id);
-        case RETRO_DEVICE_POINTER: return pointer_state(&host->input, port, index, id);
-        case RETRO_DEVICE_MOUSE:    return mouse_state(&host->input, port, id);
-        case RETRO_DEVICE_LIGHTGUN: return lightgun_state(&host->input, port, id);
-        // One keyboard for every port, like other frontends.
-        case RETRO_DEVICE_KEYBOARD: return id < LIBRETRO_KEY_COUNT ? static_cast<int16_t>(host->input.keys[id]) : 0;
-        default:                   return 0;
-    }
+    return libretro_input_read(&host->input, port, device, index, id);
 }

@@ -126,3 +126,7 @@ struct LibretroInputState
 constexpr uint64_t LIBRETRO_INPUT_DEVICE_CAPABILITIES =
     (1ull << RETRO_DEVICE_JOYPAD) | (1ull << RETRO_DEVICE_MOUSE) | (1ull << RETRO_DEVICE_KEYBOARD) |
     (1ull << RETRO_DEVICE_LIGHTGUN) | (1ull << RETRO_DEVICE_ANALOG) | (1ull << RETRO_DEVICE_POINTER);
+
+// What a core asking input_state(port, device, index, id) is told, from the
+// input the frontend handed over. `port` must be below LIBRETRO_MAX_PORTS.
+int16_t libretro_input_read(const LibretroInputState* input, unsigned port, unsigned device, unsigned index, unsigned id);
