@@ -10,7 +10,7 @@
 #include "libretro_environment.h"
 
 // A rewind / replay log hears what the frontend did to the core (libretro_host_set_event_listener).
-static void tell_event(LibretroHost* host, LibretroHostEvent event, const uint8_t* data, uint32_t size)
+static void libretro_host_tell_event(LibretroHost* host, LibretroHostEvent event, const uint8_t* data, uint32_t size)
 {
     if (host->event_listener != nullptr)
     {
@@ -27,11 +27,11 @@ static void tell_event(LibretroHost* host, LibretroHostEvent event, const uint8_
 // core and clear it after. thread_local because each instance's core runs on
 // one thread; two instances on two threads each see their own pointer.
 //
-// Rule: every call into the core goes through host_enter()/host_leave().
+// Rule: every call into the core goes through libretro_host_enter()/libretro_host_leave().
 
 static thread_local LibretroHost* g_current_host = nullptr;
 
-static void host_enter(LibretroHost* host)
+static void libretro_host_enter(LibretroHost* host)
 {
     // No nesting: the core never calls back into "load core" etc. (checked in
     // debug builds only: assert).
@@ -39,7 +39,7 @@ static void host_enter(LibretroHost* host)
     g_current_host = host;
 }
 
-static void host_leave(LibretroHost* host)
+static void libretro_host_leave(LibretroHost* host)
 {
     assert(g_current_host == host);
     (void)host;
@@ -55,7 +55,7 @@ LibretroHost* libretro_host_current()
 // Callbacks given to the core
 // ---------------------------------------------------------------------------
 
-static bool RETRO_CALLCONV environment_callback(unsigned command, void* data)
+static bool RETRO_CALLCONV libretro_host_environment_callback(unsigned command, void* data)
 {
     LibretroHost* host = g_current_host;
     if (host == nullptr)
@@ -72,7 +72,7 @@ static bool RETRO_CALLCONV environment_callback(unsigned command, void* data)
 // The callbacks below find their host through g_current_host. They are only
 // valid inside retro_run (and load/unload); outside it they log and do nothing.
 
-static void RETRO_CALLCONV video_refresh_callback(const void* data, unsigned width, unsigned height, size_t pitch)
+static void RETRO_CALLCONV libretro_host_video_refresh_callback(const void* data, unsigned width, unsigned height, size_t pitch)
 {
     LibretroHost* host = g_current_host;
     if (host == nullptr)
@@ -139,7 +139,7 @@ static void store_audio(LibretroHost* host, const int16_t* samples, size_t frame
     host->stats.audio_frames += frames;
 }
 
-static void RETRO_CALLCONV audio_sample_callback(int16_t left, int16_t right)
+static void RETRO_CALLCONV libretro_host_audio_sample_callback(int16_t left, int16_t right)
 {
     LibretroHost* host = g_current_host;
     if (host == nullptr)
@@ -151,7 +151,7 @@ static void RETRO_CALLCONV audio_sample_callback(int16_t left, int16_t right)
     store_audio(host, frame, 1);
 }
 
-static size_t RETRO_CALLCONV audio_sample_batch_callback(const int16_t* data, size_t frames)
+static size_t RETRO_CALLCONV libretro_host_audio_sample_batch_callback(const int16_t* data, size_t frames)
 {
     LibretroHost* host = g_current_host;
     if (host == nullptr)
@@ -171,7 +171,7 @@ static size_t RETRO_CALLCONV audio_sample_batch_callback(const int16_t* data, si
     return frames;
 }
 
-static void RETRO_CALLCONV input_poll_callback(void)
+static void RETRO_CALLCONV libretro_host_input_poll_callback(void)
 {
     // The frontend already handed us this frame's input (libretro_host_set_input).
     LibretroHost* host = g_current_host;
@@ -299,7 +299,7 @@ retro_set_rumble_state_t libretro_host_rumble_callback()
     return set_rumble_state_callback;
 }
 
-static int16_t RETRO_CALLCONV input_state_callback(unsigned port, unsigned device, unsigned index, unsigned id)
+static int16_t RETRO_CALLCONV libretro_host_input_state_callback(unsigned port, unsigned device, unsigned index, unsigned id)
 {
     LibretroHost* host = g_current_host;
     if (host == nullptr || port >= LIBRETRO_MAX_PORTS)
@@ -326,7 +326,7 @@ static int16_t RETRO_CALLCONV input_state_callback(unsigned port, unsigned devic
 // ---------------------------------------------------------------------------
 
 // Copies `source` into a fixed buffer. Fails (and logs) instead of truncating.
-static bool copy_path(char* destination, size_t destination_size, const char* source, const char* what)
+static bool libretro_host_copy_path(char* destination, size_t destination_size, const char* source, const char* what)
 {
     size_t length = std::strlen(source);
     if (length >= destination_size)
@@ -378,14 +378,14 @@ static bool core_file_path(const LibretroHost* host, const char* directory, cons
 }
 
 // <directory>/<core>/<game><extension>, the game being host->game_name.
-static bool game_file_path(const LibretroHost* host, const char* directory, const char* extension, char* out, size_t out_size)
+static bool libretro_host_game_file_path(const LibretroHost* host, const char* directory, const char* extension, char* out, size_t out_size)
 {
     return core_file_path(host, directory, host->game_name, extension, out, out_size);
 }
 
 // host->game_name for a normal start: the content file's name without
 // extension, or the core's name without content.
-static bool set_game_name(LibretroHost* host)
+static bool libretro_host_set_game_name(LibretroHost* host)
 {
     if (host->content_path[0] != '\0')
     {
@@ -396,7 +396,7 @@ static bool set_game_name(LibretroHost* host)
 
 // host->game_name for a subsystem start: the names of the files given,
 // joined with " + " ("SGB + Tetris"), so each combination has its own states.
-static bool set_special_game_name(LibretroHost* host)
+static bool libretro_host_set_special_game_name(LibretroHost* host)
 {
     host->game_name[0] = '\0';
     size_t used = 0;
@@ -437,15 +437,15 @@ static void add_memory_file(LibretroHost* host, unsigned type, const char* label
 // The memory regions kept for a normal start: SRAM and RTC, named after the game.
 // libretro only offers a raw view of the core's memory (no slots, no
 // versions): we copy it in and out as is.
-static void set_memory_files(LibretroHost* host)
+static void libretro_host_set_memory_files(LibretroHost* host)
 {
     host->memory_files.clear();
     char path[LIBRETRO_PATH_MAX] = {};
-    if (game_file_path(host, host->saves_directory, ".srm", path, sizeof(path)))
+    if (libretro_host_game_file_path(host, host->saves_directory, ".srm", path, sizeof(path)))
     {
         add_memory_file(host, RETRO_MEMORY_SAVE_RAM, "SRAM", path);
     }
-    if (game_file_path(host, host->saves_directory, ".rtc", path, sizeof(path)))
+    if (libretro_host_game_file_path(host, host->saves_directory, ".rtc", path, sizeof(path)))
     {
         add_memory_file(host, RETRO_MEMORY_RTC, "RTC", path);
     }
@@ -454,7 +454,7 @@ static void set_memory_files(LibretroHost* host)
 // For a subsystem start: each file's own regions, named after that file
 // (a Super Game Boy's Game Boy cart keeps its save under the cart's name).
 // The standard SRAM / RTC aren't kept: the subsystem lists what it saves.
-static void set_special_memory_files(LibretroHost* host, const LibretroSubsystem* subsystem)
+static void libretro_host_set_special_memory_files(LibretroHost* host, const LibretroSubsystem* subsystem)
 {
     host->memory_files.clear();
     for (size_t r = 0; r < subsystem->roms.size() && r < host->special_content.size(); r++)
@@ -485,10 +485,10 @@ static void set_special_memory_files(LibretroHost* host, const LibretroSubsystem
 // The core's buffer for a region, or nullptr (size 0) if it has none.
 static void* memory_region(LibretroHost* host, unsigned id, size_t* size)
 {
-    host_enter(host);
+    libretro_host_enter(host);
     void* data = host->core.retro_get_memory_data(id);
     *size = host->core.retro_get_memory_size(id);
-    host_leave(host);
+    libretro_host_leave(host);
     if (data == nullptr || *size == 0)
     {
         *size = 0;
@@ -502,9 +502,9 @@ static void* memory_region(LibretroHost* host, unsigned id, size_t* size)
 static void set_port_device(LibretroHost* host, unsigned port)
 {
     unsigned device = host->port_devices[port];
-    host_enter(host);
+    libretro_host_enter(host);
     host->core.retro_set_controller_port_device(port, device);
-    host_leave(host);
+    libretro_host_leave(host);
     const char* name = libretro_input_controller_name(&host->input_info, port, device);
     host_log(LogLevel::info, "Port %u: device %u (%s)", port, device, name != nullptr ? name : "not listed by the core");
 }
@@ -523,7 +523,7 @@ static void apply_port_devices(LibretroHost* host)
 }
 
 // Right after the game loads: the memory pointers are valid from then on.
-static void load_memory_regions(LibretroHost* host)
+static void libretro_host_load_memory_regions(LibretroHost* host)
 {
     for (size_t i = 0; i < host->memory_files.size(); i++)
     {
@@ -610,7 +610,7 @@ bool libretro_host_state_path(const LibretroHost* host, uint32_t slot, char* out
 {
     char extension[32] = {};
     std::snprintf(extension, sizeof(extension), ".state%u", slot);
-    return game_file_path(host, host->states_directory, extension, out, out_size);
+    return libretro_host_game_file_path(host, host->states_directory, extension, out, out_size);
 }
 
 // The largest state we accept from a core. The size comes from the core: a
@@ -627,9 +627,9 @@ static size_t state_size(LibretroHost* host)
     {
         return 0;
     }
-    host_enter(host);
+    libretro_host_enter(host);
     size_t size = host->core.retro_serialize_size();
-    host_leave(host);
+    libretro_host_leave(host);
     if (size > LIBRETRO_STATE_SIZE_MAX)
     {
         host_log(LogLevel::error, "Savestate: the core reports a state of %zu bytes, more than the %zu allowed; no states",
@@ -660,9 +660,9 @@ bool libretro_host_save_state(LibretroHost* host, uint32_t slot)
         host_log(LogLevel::error, "Savestate: out of memory for a state of %zu bytes", size);
         return false;
     }
-    host_enter(host);
+    libretro_host_enter(host);
     bool serialized = host->core.retro_serialize(buffer, size);
-    host_leave(host);
+    libretro_host_leave(host);
 
     bool ok = serialized && host_fs_write_file(path, buffer, size);
     delete[] buffer;
@@ -700,15 +700,15 @@ bool libretro_host_load_state(LibretroHost* host, uint32_t slot)
     }
     // The core decides whether the size is acceptable (some cores' sizes vary
     // between versions or with options); we only pass what the file holds.
-    host_enter(host);
+    libretro_host_enter(host);
     bool ok = host->core.retro_unserialize(data, size);
-    host_leave(host);
+    libretro_host_leave(host);
     delete[] data;
 
     if (ok)
     {
         host_log(LogLevel::info, "Savestate: loaded slot %u (%zu bytes) from %s", slot, size, path);
-        tell_event(host, LibretroHostEvent::state_loaded, nullptr, 0);
+        libretro_host_tell_event(host, LibretroHostEvent::state_loaded, nullptr, 0);
     }
     else
     {
@@ -729,11 +729,11 @@ bool libretro_host_load_core(LibretroHost* host, const char* core_path, const Li
         return false;
     }
 
-    if (!copy_path(host->core_path, sizeof(host->core_path), core_path, "Core") ||
-        !copy_path(host->system_directory, sizeof(host->system_directory), config->system_directory, "System directory") ||
-        !copy_path(host->save_directory, sizeof(host->save_directory), config->save_directory, "Save directory") ||
-        !copy_path(host->saves_directory, sizeof(host->saves_directory), config->saves_directory, "Saves directory") ||
-        !copy_path(host->states_directory, sizeof(host->states_directory), config->states_directory, "States directory"))
+    if (!libretro_host_copy_path(host->core_path, sizeof(host->core_path), core_path, "Core") ||
+        !libretro_host_copy_path(host->system_directory, sizeof(host->system_directory), config->system_directory, "System directory") ||
+        !libretro_host_copy_path(host->save_directory, sizeof(host->save_directory), config->save_directory, "Save directory") ||
+        !libretro_host_copy_path(host->saves_directory, sizeof(host->saves_directory), config->saves_directory, "Saves directory") ||
+        !libretro_host_copy_path(host->states_directory, sizeof(host->states_directory), config->states_directory, "States directory"))
     {
         return false;
     }
@@ -763,12 +763,12 @@ bool libretro_host_load_core(LibretroHost* host, const char* core_path, const Li
         return false;
     }
 
-    host_enter(host);
+    libretro_host_enter(host);
 
     unsigned api_version = host->core.retro_api_version();
     if (api_version != RETRO_API_VERSION)
     {
-        host_leave(host);
+        libretro_host_leave(host);
         host_log(LogLevel::error, "Core uses libretro API version %u, we support %u", api_version, RETRO_API_VERSION);
         libretro_core_unload(&host->core);
         return false;
@@ -776,7 +776,7 @@ bool libretro_host_load_core(LibretroHost* host, const char* core_path, const Li
 
     // Order matters: set_environment must come before anything else, cores
     // already call the environment from inside it (SET_SUPPORT_NO_GAME, options...).
-    host->core.retro_set_environment(environment_callback);
+    host->core.retro_set_environment(libretro_host_environment_callback);
 
     host->system_info = retro_system_info{};
     host->core.retro_get_system_info(&host->system_info);
@@ -784,13 +784,13 @@ bool libretro_host_load_core(LibretroHost* host, const char* core_path, const Li
     host->core.retro_init();
     host->core_initialized = true;
 
-    host->core.retro_set_video_refresh(video_refresh_callback);
-    host->core.retro_set_audio_sample(audio_sample_callback);
-    host->core.retro_set_audio_sample_batch(audio_sample_batch_callback);
-    host->core.retro_set_input_poll(input_poll_callback);
-    host->core.retro_set_input_state(input_state_callback);
+    host->core.retro_set_video_refresh(libretro_host_video_refresh_callback);
+    host->core.retro_set_audio_sample(libretro_host_audio_sample_callback);
+    host->core.retro_set_audio_sample_batch(libretro_host_audio_sample_batch_callback);
+    host->core.retro_set_input_poll(libretro_host_input_poll_callback);
+    host->core.retro_set_input_state(libretro_host_input_state_callback);
 
-    host_leave(host);
+    libretro_host_leave(host);
 
     host_log(LogLevel::info, "Core: %s %s", safe_string(host->system_info.library_name),
              safe_string(host->system_info.library_version));
@@ -814,7 +814,7 @@ bool libretro_host_peek_core(const char* core_path, LibretroCoreInfo* info)
     LibretroHost* host = new LibretroHost{};
     host->peeking = true;
     host->core_options_version = LIBRETRO_CORE_OPTIONS_VERSION_MAX;   // so cores declare their newest options
-    if (!copy_path(host->core_path, sizeof(host->core_path), core_path, "Core"))
+    if (!libretro_host_copy_path(host->core_path, sizeof(host->core_path), core_path, "Core"))
     {
         copy_text(info->error, sizeof(info->error), "path too long");
         delete host;
@@ -837,21 +837,21 @@ bool libretro_host_peek_core(const char* core_path, LibretroCoreInfo* info)
         return false;
     }
 
-    host_enter(host);
+    libretro_host_enter(host);
     info->api_version = host->core.retro_api_version();
     if (info->api_version != RETRO_API_VERSION)
     {
-        host_leave(host);
+        libretro_host_leave(host);
         std::snprintf(info->error, sizeof(info->error), "libretro API version %u, we support %u", info->api_version,
                       RETRO_API_VERSION);
         libretro_host_unload_core(host);
         delete host;
         return false;
     }
-    host->core.retro_set_environment(environment_callback);
+    host->core.retro_set_environment(libretro_host_environment_callback);
     retro_system_info system = {};
     host->core.retro_get_system_info(&system);
-    host_leave(host);
+    libretro_host_leave(host);
 
     // Copy now: these strings belong to the core and go away when it's unloaded.
     copy_text(info->name, sizeof(info->name), system.library_name);
@@ -890,9 +890,9 @@ void libretro_host_unload_core(LibretroHost* host)
 
     if (host->core_initialized)
     {
-        host_enter(host);
+        libretro_host_enter(host);
         host->core.retro_deinit();
-        host_leave(host);
+        libretro_host_leave(host);
         host->core_initialized = false;
     }
 
@@ -916,13 +916,13 @@ void libretro_host_unload_core(LibretroHost* host)
 // What follows a successful retro_load_game / retro_load_game_special.
 static void game_loaded(LibretroHost* host)
 {
-    host_enter(host);
+    libretro_host_enter(host);
     host->av_info = retro_system_av_info{};
     host->core.retro_get_system_av_info(&host->av_info);
-    host_leave(host);
+    libretro_host_leave(host);
     libretro_av_info_sanitize(&host->av_info);
 
-    load_memory_regions(host);
+    libretro_host_load_memory_regions(host);
     apply_port_devices(host);
 
     const retro_game_geometry* geometry = &host->av_info.geometry;
@@ -956,13 +956,13 @@ bool libretro_host_load_game(LibretroHost* host, const char* content_path)
         }
 
         host_log(LogLevel::info, "Starting core without content");
-        host_enter(host);
+        libretro_host_enter(host);
         loaded = host->core.retro_load_game(nullptr);
-        host_leave(host);
+        libretro_host_leave(host);
     }
     else
     {
-        if (!copy_path(host->content_path, sizeof(host->content_path), content_path, "Content"))
+        if (!libretro_host_copy_path(host->content_path, sizeof(host->content_path), content_path, "Content"))
         {
             return false;
         }
@@ -983,9 +983,9 @@ bool libretro_host_load_game(LibretroHost* host, const char* content_path)
         host_log(LogLevel::info, "Loading content %s (%s)", host->content_path,
                  host->system_info.need_fullpath ? "by path" : "from memory");
 
-        host_enter(host);
+        libretro_host_enter(host);
         loaded = host->core.retro_load_game(&game);
-        host_leave(host);
+        libretro_host_leave(host);
     }
 
     if (!loaded)
@@ -999,12 +999,12 @@ bool libretro_host_load_game(LibretroHost* host, const char* content_path)
     }
 
     host->game_loaded = true;
-    if (!set_game_name(host))
+    if (!libretro_host_set_game_name(host))
     {
         host_log(LogLevel::warning, "No name for the game's files: SRAM and savestates aren't kept");
         host->game_name[0] = '\0';
     }
-    set_memory_files(host);
+    libretro_host_set_memory_files(host);
     game_loaded(host);
     return true;
 }
@@ -1070,7 +1070,7 @@ bool libretro_host_load_game_special(LibretroHost* host, const char* ident, cons
             }
             continue;   // an empty retro_game_info, as libretro asks for optional files
         }
-        if (!copy_path(content->path, sizeof(content->path), path, "Content"))
+        if (!libretro_host_copy_path(content->path, sizeof(content->path), path, "Content"))
         {
             ready = false;
             continue;
@@ -1103,9 +1103,9 @@ bool libretro_host_load_game_special(LibretroHost* host, const char* ident, cons
         }
         host_log(LogLevel::info, "Starting subsystem %s (%s, id %u)", subsystem->ident, subsystem->description,
                  subsystem->id);
-        host_enter(host);
+        libretro_host_enter(host);
         ready = host->core.retro_load_game_special(subsystem->id, games.data(), path_count);
-        host_leave(host);
+        libretro_host_leave(host);
         if (!ready)
         {
             host_log(LogLevel::error, "retro_load_game_special failed");
@@ -1120,12 +1120,12 @@ bool libretro_host_load_game_special(LibretroHost* host, const char* ident, cons
     }
 
     host->game_loaded = true;
-    if (!set_special_game_name(host))
+    if (!libretro_host_set_special_game_name(host))
     {
         host_log(LogLevel::warning, "No name for the game's files: savestates aren't kept");
         host->game_name[0] = '\0';
     }
-    set_special_memory_files(host, subsystem);
+    libretro_host_set_special_memory_files(host, subsystem);
     game_loaded(host);
     return true;
 }
@@ -1136,11 +1136,11 @@ void libretro_host_reset(LibretroHost* host)
     {
         return;
     }
-    host_enter(host);
+    libretro_host_enter(host);
     host->core.retro_reset();
-    host_leave(host);
+    libretro_host_leave(host);
     host_log(LogLevel::info, "Reset");
-    tell_event(host, LibretroHostEvent::reset, nullptr, 0);
+    libretro_host_tell_event(host, LibretroHostEvent::reset, nullptr, 0);
 }
 
 void libretro_host_unload_game(LibretroHost* host)
@@ -1150,9 +1150,9 @@ void libretro_host_unload_game(LibretroHost* host)
         // Before retro_unload_game: after it, the memory pointers are gone.
         libretro_host_save_memory(host);
 
-        host_enter(host);
+        libretro_host_enter(host);
         host->core.retro_unload_game();
-        host_leave(host);
+        libretro_host_leave(host);
         host->game_loaded = false;
         host_log(LogLevel::info, "Content unloaded");
     }
@@ -1220,9 +1220,9 @@ bool libretro_host_serialize(LibretroHost* host, std::vector<uint8_t>* state)
     // write and load that many bytes). A smaller size keeps the memory: only
     // growing allocates, once.
     state->resize(size);
-    host_enter(host);
+    libretro_host_enter(host);
     bool ok = host->core.retro_serialize(state->data(), size);
-    host_leave(host);
+    libretro_host_leave(host);
     return ok;
 }
 
@@ -1233,9 +1233,9 @@ bool libretro_host_serialize_to(LibretroHost* host, uint8_t* data, size_t size)
     {
         return false;
     }
-    host_enter(host);
+    libretro_host_enter(host);
     bool ok = host->core.retro_serialize(data, needed);
-    host_leave(host);
+    libretro_host_leave(host);
     return ok;
 }
 
@@ -1245,9 +1245,9 @@ bool libretro_host_unserialize(LibretroHost* host, const uint8_t* state, size_t 
     {
         return false;
     }
-    host_enter(host);
+    libretro_host_enter(host);
     bool ok = host->core.retro_unserialize(state, size);
-    host_leave(host);
+    libretro_host_leave(host);
     return ok;
 }
 
@@ -1259,7 +1259,7 @@ bool libretro_host_load_state_memory(LibretroHost* host, const uint8_t* state, s
         return false;
     }
     host_log(LogLevel::info, "Savestate: loaded a state from memory (%zu bytes)", size);
-    tell_event(host, LibretroHostEvent::state_loaded, nullptr, 0);
+    libretro_host_tell_event(host, LibretroHostEvent::state_loaded, nullptr, 0);
     return true;
 }
 
@@ -1279,10 +1279,10 @@ bool libretro_host_memory(LibretroHost* host, unsigned id, const uint8_t** data,
     {
         return false;
     }
-    host_enter(host);
+    libretro_host_enter(host);
     void* memory = host->core.retro_get_memory_data(id);
     size_t memory_size = host->core.retro_get_memory_size(id);
-    host_leave(host);
+    libretro_host_leave(host);
     if (memory == nullptr || memory_size == 0)
     {
         return false;
@@ -1315,9 +1315,9 @@ void libretro_host_text_input_answer(LibretroHost* host, const char* text)
     input->done = nullptr;
     input->serial++;
     host_log(LogLevel::info, "Text input: %s", text != nullptr ? "answered" : "cancelled");
-    host_enter(host);
+    libretro_host_enter(host);
     done(text);
-    host_leave(host);
+    libretro_host_leave(host);
     uint8_t  data[LIBRETRO_TEXT_ANSWER_MAX + 2] = {};
     uint32_t size = 1;
     if (text != nullptr)
@@ -1331,7 +1331,7 @@ void libretro_host_text_input_answer(LibretroHost* host, const char* text)
         std::memcpy(data + 1, text, length);
         size = static_cast<uint32_t>(length) + 2;   // the '\0' too
     }
-    tell_event(host, LibretroHostEvent::text_answer, data, size);
+    libretro_host_tell_event(host, LibretroHostEvent::text_answer, data, size);
 }
 
 bool libretro_host_keyboard_event(LibretroHost* host, bool down, unsigned keycode, uint32_t character, uint16_t modifiers)
@@ -1341,9 +1341,9 @@ bool libretro_host_keyboard_event(LibretroHost* host, bool down, unsigned keycod
         return false;
     }
     // A call into the core like any other: the core may call back into us from it.
-    host_enter(host);
+    libretro_host_enter(host);
     host->keyboard_callback(down, keycode, character, modifiers);
-    host_leave(host);
+    libretro_host_leave(host);
 
     uint8_t data[11] = {};
     data[0] = down ? 1 : 0;
@@ -1354,7 +1354,7 @@ bool libretro_host_keyboard_event(LibretroHost* host, bool down, unsigned keycod
     }
     data[9]  = static_cast<uint8_t>(modifiers);
     data[10] = static_cast<uint8_t>(modifiers >> 8);
-    tell_event(host, LibretroHostEvent::keyboard, data, sizeof(data));
+    libretro_host_tell_event(host, LibretroHostEvent::keyboard, data, sizeof(data));
     return true;
 }
 
@@ -1373,7 +1373,7 @@ bool libretro_host_set_option(LibretroHost* host, const char* key, const char* v
         {
             std::memcpy(data, key, key_size);
             std::memcpy(data + key_size, value, value_size);
-            tell_event(host, LibretroHostEvent::option, data, static_cast<uint32_t>(key_size + value_size));
+            libretro_host_tell_event(host, LibretroHostEvent::option, data, static_cast<uint32_t>(key_size + value_size));
         }
         else
         {
@@ -1450,9 +1450,9 @@ bool libretro_host_run_frame(LibretroHost* host)
     // host->audio holds only this frame's audio; the frontend consumed the last one.
     libretro_audio_clear(&host->audio);
 
-    host_enter(host);
+    libretro_host_enter(host);
     host->core.retro_run();
-    host_leave(host);
+    libretro_host_leave(host);
 
     host->stats.frames_run++;
     return true;
