@@ -329,6 +329,8 @@ struct LibretroHost
     uint32_t extension_call_counts[256] = {};   // Multitap's private calls, by their low byte
 };
 
+// --- Lifecycle (libretro_host.cpp) ------------------------------------------
+
 bool libretro_host_load_core(LibretroHost* host, const char* core_path, const LibretroHostConfig* config);
 
 // content_path == nullptr starts the core without content (needs SET_SUPPORT_NO_GAME).
@@ -341,6 +343,12 @@ bool libretro_host_load_game(LibretroHost* host, const char* content_path);
 // kept as <saves>/<core>/<that file's name>.<extension>, so a cart's save
 // follows the cart; savestates use game_name.
 bool libretro_host_load_game_special(LibretroHost* host, const char* ident, const char* const* paths, uint32_t path_count);
+
+// Both are safe to call when nothing is loaded.
+void libretro_host_unload_game(LibretroHost* host);
+void libretro_host_unload_core(LibretroHost* host);
+
+// --- Running (libretro_host.cpp) --------------------------------------------
 
 // Replaces the input the core will see on its next input_state calls.
 void libretro_host_set_input(LibretroHost* host, const LibretroInputState* input);
@@ -357,10 +365,43 @@ bool libretro_host_set_port_device(LibretroHost* host, unsigned port, unsigned d
 // (some cores skip work while fast-forwarding).
 void libretro_host_set_fast_forward(LibretroHost* host, bool fast_forwarding);
 
+// Frames run while hidden make no picture and no sound (GET_AUDIO_VIDEO_ENABLE
+// answers 0; what the core sends anyway is dropped): the frames a rollback
+// or run-ahead runs again before the one shown.
+void libretro_host_set_hidden(LibretroHost* host, bool hidden);
+
+// What GET_SAVESTATE_CONTEXT answers (NORMAL, RUNAHEAD_SAME_INSTANCE,
+// ROLLBACK_NETPLAY).
+void libretro_host_set_savestate_context(LibretroHost* host, retro_savestate_context context);
+
+// Run-ahead frames the frontend wants (its RUN-AHEAD setting). Applied by a
+// core that does its own run-ahead and offered it (libretro_extensions.h); the
+// core never gets more than it said it does.
+void libretro_host_set_run_ahead(LibretroHost* host, unsigned frames);
+
+// What's applied now: 0 if the core has no run-ahead of its own.
+unsigned libretro_host_run_ahead_applied(const LibretroHost* host);
+
+// One of the core's memory areas (RETRO_MEMORY_SYSTEM_RAM...), or false.
+bool libretro_host_memory(LibretroHost* host, unsigned id, const uint8_t** data, size_t* size);
+
+// Runs one frame (retro_run). Needs a loaded game. Returns false if nothing
+// could run (no game, or the core asked to shut down). Afterwards host->audio
+// holds exactly the audio this frame produced; play or drop it before the next call.
+bool libretro_host_run_frame(LibretroHost* host);
+
+// --- Per-game files (libretro_host_files.cpp) -------------------------------
+
+// A core's short name, as save files and settings use it: "snes9x" from
+// ".../snes9x_libretro.so". False if it doesn't fit in `out`.
+bool libretro_core_short_name(const char* core_path, char* out, size_t out_size);
+
 // Writes the core's save RAM (and RTC, if any) to <saves_directory>/<core>/<game>.srm
 // (.rtc) now. Also done automatically when the game is unloaded; call this too
 // every so often so a crash loses little. Returns false if anything failed (logged).
 bool libretro_host_save_memory(LibretroHost* host);
+
+// --- Savestates (libretro_host_states.cpp) ----------------------------------
 
 // Savestates: retro_serialize into <states_directory>/<core>/<game>.state<slot>,
 // and back with retro_unserialize. Any slot number. Call between frames.
@@ -375,44 +416,38 @@ bool libretro_host_load_state(LibretroHost* host, uint32_t slot);
 // The file a slot uses (whether or not it exists yet). False if states_directory is empty.
 bool libretro_host_state_path(const LibretroHost* host, uint32_t slot, char* out, size_t out_size);
 
-// --- Savestates in memory (rollback, the frontend's own run-ahead) ---------
 // The size the core needs now (0: no game, or no savestates).
 size_t libretro_host_state_size(LibretroHost* host);
+
 // The game's state into `state`, resized to the size written (its memory only
 // grows): use state->size(), not a size asked before. False if the core can't.
 bool libretro_host_serialize(LibretroHost* host, std::vector<uint8_t>* state);
+
+// The same into memory the caller holds (a rewind slot): `size` must be at
+// least libretro_host_state_size(). No allocation.
+bool libretro_host_serialize_to(LibretroHost* host, uint8_t* data, size_t size);
+
 bool libretro_host_unserialize(LibretroHost* host, const uint8_t* state, size_t size);
+
 // A savestate the frontend kept in memory loaded as the player's own load
 // (UNDO LOAD STATE): like libretro_host_load_state, the listener hears
 // state_loaded (the rewind history jumps there). False if the core refused it.
 bool libretro_host_load_state_memory(LibretroHost* host, const uint8_t* state, size_t size);
-// The same into memory the caller holds (a rewind slot): `size` must be at
-// least libretro_host_state_size(). No allocation.
-bool libretro_host_serialize_to(LibretroHost* host, uint8_t* data, size_t size);
+
+// --- Events (libretro_host_events.cpp) --------------------------------------
+
 // Every option change, reset, keyboard event, text answer and savestate
 // load from now on is told to `listener` (nullptr: none). libretro_host_unserialize
 // (the frontend's own memory states) isn't an event.
 void libretro_host_set_event_listener(LibretroHost* host, LibretroHostEventListener listener, void* userdata);
-// Gives a recorded event back to the core (option, reset, keyboard, text
-// answer; state_loaded is ignored). The listener hears it again. False if
-// the data is malformed or the core refused it.
-bool libretro_host_replay_event(LibretroHost* host, LibretroHostEvent event, const uint8_t* data, uint32_t size);
-// Frames run while hidden make no picture and no sound (GET_AUDIO_VIDEO_ENABLE
-// answers 0; what the core sends anyway is dropped): the frames a rollback
-// or run-ahead runs again before the one shown.
-void libretro_host_set_hidden(LibretroHost* host, bool hidden);
-// What GET_SAVESTATE_CONTEXT answers (NORMAL, RUNAHEAD_SAME_INSTANCE,
-// ROLLBACK_NETPLAY).
-void libretro_host_set_savestate_context(LibretroHost* host, retro_savestate_context context);
-// One of the core's memory areas (RETRO_MEMORY_SYSTEM_RAM...), or false.
-bool libretro_host_memory(LibretroHost* host, unsigned id, const uint8_t** data, size_t* size);
 
-// Run-ahead frames the frontend wants (its RUN-AHEAD setting). Applied by a
-// core that does its own run-ahead and offered it (libretro_extensions.h); the
-// core never gets more than it said it does.
-void libretro_host_set_run_ahead(LibretroHost* host, unsigned frames);
-// What's applied now: 0 if the core has no run-ahead of its own.
-unsigned libretro_host_run_ahead_applied(const LibretroHost* host);
+// retro_reset: the core's "reset button". Does nothing if no game is loaded.
+void libretro_host_reset(LibretroHost* host);
+
+// Changes a core option. The core sees it on its next GET_VARIABLE_UPDATE /
+// GET_VARIABLE (usually during the next retro_run). Fails (logged) for an
+// unknown key or a value that isn't one of the option's values.
+bool libretro_host_set_option(LibretroHost* host, const char* key, const char* value);
 
 // Forwards one key event to the core's keyboard callback, if it registered
 // one (SET_KEYBOARD_CALLBACK). keycode = RETROK_*, character = the UTF-32
@@ -426,22 +461,12 @@ bool libretro_host_keyboard_event(LibretroHost* host, bool down, unsigned keycod
 // between frames. Does nothing if no TEXT request is pending.
 void libretro_host_text_input_answer(LibretroHost* host, const char* text);
 
-// Changes a core option. The core sees it on its next GET_VARIABLE_UPDATE /
-// GET_VARIABLE (usually during the next retro_run). Fails (logged) for an
-// unknown key or a value that isn't one of the option's values.
-bool libretro_host_set_option(LibretroHost* host, const char* key, const char* value);
+// Gives a recorded event back to the core (option, reset, keyboard, text
+// answer; state_loaded is ignored). The listener hears it again. False if
+// the data is malformed or the core refused it.
+bool libretro_host_replay_event(LibretroHost* host, LibretroHostEvent event, const uint8_t* data, uint32_t size);
 
-// Runs one frame (retro_run). Needs a loaded game. Returns false if nothing
-// could run (no game, or the core asked to shut down). Afterwards host->audio
-// holds exactly the audio this frame produced; play or drop it before the next call.
-bool libretro_host_run_frame(LibretroHost* host);
-
-// retro_reset: the core's "reset button". Does nothing if no game is loaded.
-void libretro_host_reset(LibretroHost* host);
-
-// Both are safe to call when nothing is loaded.
-void libretro_host_unload_game(LibretroHost* host);
-void libretro_host_unload_core(LibretroHost* host);
+// --- Asking a core about itself (libretro_host_peek.cpp) --------------------
 
 // Loads the core only far enough to ask it about itself: retro_set_environment
 // (catches SET_SUPPORT_NO_GAME, core options, ...) and retro_get_system_info,
@@ -453,14 +478,12 @@ void libretro_host_unload_core(LibretroHost* host);
 // retro_set_environment a second time on the live core.
 bool libretro_host_peek_core(const char* core_path, LibretroCoreInfo* info);
 
-// A core's short name, as save files and settings use it: "snes9x" from
-// ".../snes9x_libretro.so". False if it doesn't fit in `out`.
-bool libretro_core_short_name(const char* core_path, char* out, size_t out_size);
-
 // True if a core with this info can start `content_path`: its extension is in
 // the core's list (case-insensitive; an empty list accepts anything), or, for
 // no content (nullptr or ""), if the core supports running without content.
 bool libretro_core_info_accepts(const LibretroCoreInfo* info, const char* content_path);
+
+// --- Callbacks (libretro_host_callbacks.cpp) --------------------------------
 
 // The rumble callback handed to cores (GET_RUMBLE_INTERFACE); it writes
 // into the current host's `rumble`. For libretro_environment.cpp.
