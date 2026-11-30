@@ -50,7 +50,7 @@ target_link_libraries(libretro_core_info PRIVATE host_libretro)
 multitap_set_project_flags(libretro_core_info)
 
 # ---------------------------------------------------------------------------
-# Tests: our own minimal test core + libretro_core_info. Run with: ctest --test-dir build
+# Tests: our own minimal test core + libretro_core_info. Run with: ctest --test-dir <your build folder>
 # ---------------------------------------------------------------------------
 if(MULTITAP_BUILD_TESTS)
     include(${CMAKE_CURRENT_LIST_DIR}/tests/core_info_tests.cmake)   # defines test_core, TEST_CORE_ERRORS first

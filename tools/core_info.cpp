@@ -7,6 +7,7 @@
 //   libretro_core_info [--verbose] [--frames N] [--system DIR] [--save DIR]
 //                      [--options-version N] [--data-dir DIR] [--load-state N] [--save-state N]
 //                      [--set KEY=VALUE]... [--saved KEY=VALUE]... [--device PORT=ID]... [--dump-frame FILE]
+//                      [--peek] [--run-ahead N] [--sample-rate HZ] [--text-answer TEXT | --text-cancel]
 //                      <core> [content]
 //   libretro_core_info [options] --subsystem IDENT <core> <content|none>...
 //
