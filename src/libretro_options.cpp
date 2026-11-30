@@ -164,9 +164,8 @@ static bool build_option(LibretroOption* option, const OptionSource* source)
     return true;
 }
 
-// Keeps the user's choice across a re-registration when the key and value still exist.
-// An option declared again keeps its value and visibility. Returns false for
-// a new option.
+// An option declared again keeps its current value (if that value is still one
+// of its values) and its visibility. Returns false for a new option.
 static bool carry_over_value(LibretroOption* option, const LibretroOptions* previous)
 {
     const LibretroOption* old_option = libretro_options_find(previous, option->key);

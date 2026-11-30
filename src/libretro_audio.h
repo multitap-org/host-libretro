@@ -27,8 +27,7 @@ constexpr size_t LIBRETRO_AUDIO_MAX_APPEND_FRAMES = 1u << 20;
 
 // Appends `frame_count` stereo frames (frame_count * 2 int16 values), growing
 // the buffer if needed. Returns false if the allocation failed or frame_count is
-// beyond LIBRETRO_AUDIO_MAX_APPEND_FRAMES; nothing
-// is appended then.
+// beyond LIBRETRO_AUDIO_MAX_APPEND_FRAMES; nothing is appended then.
 bool libretro_audio_append(LibretroAudioBuffer* buffer, const int16_t* samples, size_t frame_count);
 
 // Forgets the stored frames but keeps the memory (no allocation per frame).

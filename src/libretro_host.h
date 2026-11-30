@@ -38,10 +38,6 @@ constexpr size_t LIBRETRO_PATH_MAX = 4096;
 constexpr size_t LIBRETRO_TEXT_ANSWER_MAX = 256;
 constexpr size_t LIBRETRO_OPTION_EVENT_MAX = 256;
 
-// Savestate slots: any number, one file each (<game>.state<N>). How many a
-// frontend offers is its own limit (Andrés, 2026-11-25: the host takes any
-// slot, the frontend decides the range).
-
 // RETRO_DEVICE_KEYBOARD key states are indexed by RETROK_* code.
 constexpr unsigned LIBRETRO_KEY_COUNT = RETROK_LAST;
 
@@ -73,9 +69,6 @@ enum class LibretroCursorButton
     gun_select,
 };
 
-// Input as the frontend sees it this frame, in RetroPad terms. The frontend
-// fills this (keyboard, gamepads, mouse... mapped however it likes) and hands it
-// over with libretro_host_set_input() before libretro_host_run_frame().
 // What the frontend does to the core between frames that the core's state
 // doesn't carry and its input doesn't say: a rewind / replay log keeps these
 // next to the input (libretro_host_set_event_listener) and gives them back
@@ -92,6 +85,9 @@ enum class LibretroHostEvent : uint8_t
 // Called after the event reached the core. `data` lives only during the call.
 typedef void (*LibretroHostEventListener)(void* userdata, LibretroHostEvent event, const uint8_t* data, uint32_t size);
 
+// Input as the frontend sees it this frame, in RetroPad terms. The frontend
+// fills this (keyboard, gamepads, mouse... mapped however it likes) and hands it
+// over with libretro_host_set_input() before libretro_host_run_frame().
 struct LibretroInputState
 {
     uint16_t joypad_buttons[LIBRETRO_MAX_PORTS] = {};   // bit N = RETRO_DEVICE_ID_JOYPAD_N
@@ -361,26 +357,24 @@ bool libretro_host_set_port_device(LibretroHost* host, unsigned port, unsigned d
 // (some cores skip work while fast-forwarding).
 void libretro_host_set_fast_forward(LibretroHost* host, bool fast_forwarding);
 
-// Writes the core's save RAM (and RTC, if any) to the data directory now.
-// Also done automatically when the game is unloaded; call this too every so
-// often so a crash loses little. Returns false if anything failed (logged).
+// Writes the core's save RAM (and RTC, if any) to <saves_directory>/<core>/<game>.srm
+// (.rtc) now. Also done automatically when the game is unloaded; call this too
+// every so often so a crash loses little. Returns false if anything failed (logged).
 bool libretro_host_save_memory(LibretroHost* host);
 
-// Savestates: retro_serialize into <data>/states/<core>/<game>.state<slot>,
+// Savestates: retro_serialize into <states_directory>/<core>/<game>.state<slot>,
 // and back with retro_unserialize. Any slot number. Call between frames.
-// Return false if the core can't (serialize size 0), there's no data
-// directory, or a file operation failed; the reason is logged.
+// Return false if the core can't (serialize size 0), states_directory is
+// empty, or a file operation failed; the reason is logged.
+// Savestate slots: any number, one file each (<game>.state<N>). How many a
+// frontend offers is its own limit (Andrés, 2026-11-25: the host takes any
+// slot, the frontend decides the range).
 bool libretro_host_save_state(LibretroHost* host, uint32_t slot);
 bool libretro_host_load_state(LibretroHost* host, uint32_t slot);
 
-// The file a slot uses (whether or not it exists yet). False if there's no data directory.
+// The file a slot uses (whether or not it exists yet). False if states_directory is empty.
 bool libretro_host_state_path(const LibretroHost* host, uint32_t slot, char* out, size_t out_size);
 
-// Forwards one key event to the core's keyboard callback, if it registered
-// one (SET_KEYBOARD_CALLBACK). keycode = RETROK_*, character = the UTF-32
-// character typed (0 if none), modifiers = RETROKMOD_* bits. Typed text can
-// come as key-down events with keycode RETROK_UNKNOWN and only a character.
-// Call outside retro_run (between frames). Returns false if the core has no callback.
 // --- Savestates in memory (rollback, the frontend's own run-ahead) ---------
 // The size the core needs now (0: no game, or no savestates).
 size_t libretro_host_state_size(LibretroHost* host);
@@ -420,6 +414,11 @@ void libretro_host_set_run_ahead(LibretroHost* host, unsigned frames);
 // What's applied now: 0 if the core has no run-ahead of its own.
 unsigned libretro_host_run_ahead_applied(const LibretroHost* host);
 
+// Forwards one key event to the core's keyboard callback, if it registered
+// one (SET_KEYBOARD_CALLBACK). keycode = RETROK_*, character = the UTF-32
+// character typed (0 if none), modifiers = RETROKMOD_* bits. Typed text can
+// come as key-down events with keycode RETROK_UNKNOWN and only a character.
+// Call outside retro_run (between frames). Returns false if the core has no callback.
 bool libretro_host_keyboard_event(LibretroHost* host, bool down, unsigned keycode, uint32_t character, uint16_t modifiers);
 
 // Answers the core's TEXT request (host->text_input) with what was typed

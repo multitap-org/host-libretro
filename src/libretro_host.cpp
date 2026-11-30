@@ -33,7 +33,8 @@ static thread_local LibretroHost* g_current_host = nullptr;
 
 static void host_enter(LibretroHost* host)
 {
-    // No nesting: the core never calls back into "load core" etc.
+    // No nesting: the core never calls back into "load core" etc. (checked in
+    // debug builds only: assert).
     assert(g_current_host == nullptr);
     g_current_host = host;
 }
