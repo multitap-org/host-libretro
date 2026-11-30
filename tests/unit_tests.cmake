@@ -1,0 +1,66 @@
+# The unit-test programs (state memory, linked core, peek loaded, video, audio, options,
+# input) and their tests (included by CMakeLists.txt after core_info_tests.cmake: they use
+# test_core and TEST_CORE_ERRORS).
+
+# Savestates in memory, hidden frames, quirks, savestate context.
+add_executable(host_libretro_state_memory_test tests/state_memory_test.cpp)
+target_link_libraries(host_libretro_state_memory_test PRIVATE host_libretro)
+multitap_set_project_flags(host_libretro_state_memory_test)
+add_test(NAME host_libretro_state_memory
+         COMMAND host_libretro_state_memory_test $<TARGET_FILE:test_core>)
+set_tests_properties(host_libretro_state_memory PROPERTIES
+    PASS_REGULAR_EXPRESSION "state memory: all checks passed"
+    FAIL_REGULAR_EXPRESSION "FAIL|${TEST_CORE_ERRORS}")
+
+# The test core linked into the program: loaded, peeked and run by file name.
+add_executable(host_libretro_linked_core_test tests/linked_core_test.cpp tests/test_core.cpp)
+target_link_libraries(host_libretro_linked_core_test PRIVATE host_libretro_linked)
+target_include_directories(host_libretro_linked_core_test PRIVATE src)
+multitap_set_project_flags(host_libretro_linked_core_test)
+add_test(NAME host_libretro_linked_core COMMAND host_libretro_linked_core_test)
+set_tests_properties(host_libretro_linked_core PROPERTIES
+    PASS_REGULAR_EXPRESSION "linked core: all checks passed"
+    FAIL_REGULAR_EXPRESSION "FAIL|${TEST_CORE_ERRORS}")
+
+# A loaded core must not be peeked, whatever the path spelling (symlink, "//").
+add_executable(host_libretro_peek_loaded_test tests/peek_loaded_test.cpp)
+target_link_libraries(host_libretro_peek_loaded_test PRIVATE host_libretro)
+multitap_set_project_flags(host_libretro_peek_loaded_test)
+set(TEST_CORE_LINK "${CMAKE_CURRENT_BINARY_DIR}/test_core_link_libretro${CMAKE_SHARED_MODULE_SUFFIX}")
+add_custom_command(TARGET test_core POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E create_symlink $<TARGET_FILE:test_core> "${TEST_CORE_LINK}"
+    VERBATIM)
+add_test(NAME host_libretro_peek_loaded
+         COMMAND host_libretro_peek_loaded_test $<TARGET_FILE:test_core>
+                 "$<TARGET_FILE_DIR:test_core>//$<TARGET_FILE_NAME:test_core>" "${TEST_CORE_LINK}")
+set_tests_properties(host_libretro_peek_loaded PROPERTIES
+    PASS_REGULAR_EXPRESSION "peek loaded: all checks passed"
+    FAIL_REGULAR_EXPRESSION "${TEST_CORE_ERRORS}")
+
+# Pixel format conversion (all three libretro formats -> XRGB8888 + alpha).
+add_executable(host_libretro_video_test tests/video_conversion_test.cpp)
+target_link_libraries(host_libretro_video_test PRIVATE host_libretro)
+multitap_set_project_flags(host_libretro_video_test)
+add_test(NAME host_libretro_video_conversion COMMAND host_libretro_video_test)
+
+# Per-frame audio buffer (single-sample and batch appends, growth, clear).
+add_executable(host_libretro_audio_test tests/audio_buffer_test.cpp)
+target_link_libraries(host_libretro_audio_test PRIVATE host_libretro)
+multitap_set_project_flags(host_libretro_audio_test)
+add_test(NAME host_libretro_audio_buffer COMMAND host_libretro_audio_test)
+
+# Core options: v0/v1/v2 conversion, defaults, bad definitions, set/get/update, visibility.
+add_executable(host_libretro_options_test tests/options_test.cpp)
+target_link_libraries(host_libretro_options_test PRIVATE host_libretro)
+multitap_set_project_flags(host_libretro_options_test)
+add_test(NAME host_libretro_options COMMAND host_libretro_options_test)
+
+# Input: controller info and descriptors kept as data, port devices,
+# rumble, max users and device capabilities (with the test core).
+add_executable(host_libretro_input_test tests/input_test.cpp)
+target_link_libraries(host_libretro_input_test PRIVATE host_libretro)
+multitap_set_project_flags(host_libretro_input_test)
+add_test(NAME host_libretro_input COMMAND host_libretro_input_test $<TARGET_FILE:test_core>)
+set_tests_properties(host_libretro_input PROPERTIES
+    PASS_REGULAR_EXPRESSION "input: all checks passed"
+    FAIL_REGULAR_EXPRESSION "${TEST_CORE_ERRORS}")
