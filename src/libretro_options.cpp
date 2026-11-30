@@ -70,7 +70,19 @@ static void free_lists(LibretroOption* list, uint32_t count, LibretroOptionCateg
     delete[] categories;
 }
 
-static void free_saved(LibretroOptions* options);
+static void free_saved(LibretroOptions* options)
+{
+    for (uint32_t i = 0; i < options->saved_count; i++)
+    {
+        delete[] options->saved_keys[i];
+        delete[] options->saved_values[i];
+    }
+    delete[] options->saved_keys;
+    delete[] options->saved_values;
+    options->saved_keys = nullptr;
+    options->saved_values = nullptr;
+    options->saved_count = 0;
+}
 
 void libretro_options_free(LibretroOptions* options)
 {
@@ -207,20 +219,6 @@ static void apply_saved_value(LibretroOption* option, const LibretroOptions* opt
                  options->saved_values[i], option->key);
         return;
     }
-}
-
-static void free_saved(LibretroOptions* options)
-{
-    for (uint32_t i = 0; i < options->saved_count; i++)
-    {
-        delete[] options->saved_keys[i];
-        delete[] options->saved_values[i];
-    }
-    delete[] options->saved_keys;
-    delete[] options->saved_values;
-    options->saved_keys = nullptr;
-    options->saved_values = nullptr;
-    options->saved_count = 0;
 }
 
 bool libretro_options_set_saved(LibretroOptions* options, const LibretroOptionValue* values, uint32_t count)
