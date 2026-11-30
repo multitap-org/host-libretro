@@ -1,12 +1,15 @@
+// The host's lifecycle: load a core, load a game (or a subsystem), unload, and the
+// per-run setters and run_frame. The rest of the host: libretro_host_callbacks.cpp,
+// libretro_host_files.cpp, libretro_host_states.cpp, libretro_host_events.cpp,
+// libretro_host_peek.cpp; what they share is in libretro_host_internal.h.
+
 #include "libretro_host.h"
 
 #include <cstdio>
 #include <cstring>
-#include <new>
 
 #include "host_fs.h"
 #include "host_log.h"
-#include "libretro_environment.h"
 #include "libretro_host_internal.h"
 
 // ---------------------------------------------------------------------------
@@ -138,31 +141,6 @@ bool libretro_host_load_core(LibretroHost* host, const char* core_path, const Li
              host->system_info.need_fullpath ? "yes" : "no",
              host->system_info.block_extract ? "yes" : "no");
     return true;
-}
-
-void libretro_host_unload_core(LibretroHost* host)
-{
-    libretro_host_unload_game(host);
-
-    if (host->core_initialized)
-    {
-        libretro_host_enter(host);
-        host->core.retro_deinit();
-        libretro_host_leave(host);
-        host->core_initialized = false;
-    }
-
-    if (host->core.library.handle != nullptr)
-    {
-        host_log(host->peeking ? LogLevel::debug : LogLevel::info, "Unloading core %s", host->core_path);
-        libretro_core_unload(&host->core);
-    }
-
-    // The option list was declared by this core; it goes with it.
-    libretro_options_free(&host->options);
-
-    // Back to a clean state so the same LibretroHost can load another core.
-    *host = LibretroHost{};
 }
 
 // ---------------------------------------------------------------------------
@@ -416,6 +394,35 @@ void libretro_host_unload_game(LibretroHost* host)
     free_special_content(host);
     host->game_name[0] = '\0';
     host->memory_files.clear();
+}
+
+// ---------------------------------------------------------------------------
+// Unloading the core
+// ---------------------------------------------------------------------------
+
+void libretro_host_unload_core(LibretroHost* host)
+{
+    libretro_host_unload_game(host);
+
+    if (host->core_initialized)
+    {
+        libretro_host_enter(host);
+        host->core.retro_deinit();
+        libretro_host_leave(host);
+        host->core_initialized = false;
+    }
+
+    if (host->core.library.handle != nullptr)
+    {
+        host_log(host->peeking ? LogLevel::debug : LogLevel::info, "Unloading core %s", host->core_path);
+        libretro_core_unload(&host->core);
+    }
+
+    // The option list was declared by this core; it goes with it.
+    libretro_options_free(&host->options);
+
+    // Back to a clean state so the same LibretroHost can load another core.
+    *host = LibretroHost{};
 }
 
 // ---------------------------------------------------------------------------
