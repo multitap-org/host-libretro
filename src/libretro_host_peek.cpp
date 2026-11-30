@@ -6,12 +6,74 @@
 #include "libretro_host.h"
 
 #include <cstdio>
+#include <cstring>
 
 #include "libretro_host_internal.h"
 
 static void copy_text(char* destination, size_t size, const char* source)
 {
     std::snprintf(destination, size, "%s", source != nullptr ? source : "");
+}
+
+// Case-insensitive ASCII comparison of `length` characters.
+static bool same_text_ignoring_case(const char* a, const char* b, size_t length)
+{
+    for (size_t i = 0; i < length; i++)
+    {
+        char x = a[i];
+        char y = b[i];
+        x = (x >= 'A' && x <= 'Z') ? static_cast<char>(x - 'A' + 'a') : x;
+        y = (y >= 'A' && y <= 'Z') ? static_cast<char>(y - 'A' + 'a') : y;
+        if (x != y)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// True if `path` has one of the extensions in `extensions` ("gb|gbc",
+// case-insensitive; an empty list accepts anything). The extension of the
+// file name, not of a directory ("dir.v2/game").
+static bool libretro_extensions_accept(const char* extensions, const char* path)
+{
+    if (extensions == nullptr || extensions[0] == '\0')
+    {
+        return true;   // the core didn't say: let it try
+    }
+
+    // The extension of the file name, not of a directory ("dir.v2/game").
+    const char* dot = std::strrchr(path, '.');
+    const char* slash = std::strrchr(path, '/');
+    const char* backslash = std::strrchr(path, '\\');
+    if (backslash != nullptr && (slash == nullptr || backslash > slash))
+    {
+        slash = backslash;
+    }
+    if (dot == nullptr || (slash != nullptr && dot < slash))
+    {
+        return false;
+    }
+    const char* extension = dot + 1;
+    size_t extension_length = std::strlen(extension);
+
+    // Walk "sfc|smc|swc": compare each entry with the content's extension.
+    const char* entry = extensions;
+    while (*entry != '\0')
+    {
+        const char* bar = std::strchr(entry, '|');
+        size_t entry_length = bar != nullptr ? static_cast<size_t>(bar - entry) : std::strlen(entry);
+        if (entry_length == extension_length && same_text_ignoring_case(entry, extension, entry_length))
+        {
+            return true;
+        }
+        if (bar == nullptr)
+        {
+            break;
+        }
+        entry = bar + 1;
+    }
+    return false;
 }
 
 bool libretro_host_peek_core(const char* core_path, LibretroCoreInfo* info)

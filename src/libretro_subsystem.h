@@ -68,8 +68,3 @@ uint32_t libretro_subsystem_store(LibretroSubsystems* subsystems, const retro_su
 
 // The subsystem with this ident, or nullptr.
 const LibretroSubsystem* libretro_subsystem_find(const LibretroSubsystems* subsystems, const char* ident);
-
-// True if `path` has one of the extensions in `extensions` ("gb|gbc",
-// case-insensitive; an empty list accepts anything). The extension of the
-// file name, not of a directory ("dir.v2/game").
-bool libretro_extensions_accept(const char* extensions, const char* path);
