@@ -388,26 +388,6 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
             return EnvironmentResult::handled;
         }
 
-        // --- Input -----------------------------------------------------------
-
-        case RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK:
-        {
-            if (data == nullptr)
-            {
-                return null_data(note, note_size);
-            }
-            host->keyboard_callback = static_cast<const retro_keyboard_callback*>(data)->callback;
-            std::snprintf(note, note_size, "%s", host->keyboard_callback != nullptr ? "registered" : "cleared");
-            return EnvironmentResult::handled;
-        }
-
-        case RETRO_ENVIRONMENT_GET_INPUT_BITMASKS:
-        {
-            // Specified with NULL data: returning true IS the answer
-            // ("RETRO_DEVICE_ID_JOYPAD_MASK works"). No data check on purpose.
-            return EnvironmentResult::handled;
-        }
-
         // --- Core options (libretro_options.h) ------------------------------
         //
         // Every format is accepted whatever version we report: the reported
@@ -541,6 +521,24 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
 
         // --- Input -----------------------------------------------------------
 
+        case RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK:
+        {
+            if (data == nullptr)
+            {
+                return null_data(note, note_size);
+            }
+            host->keyboard_callback = static_cast<const retro_keyboard_callback*>(data)->callback;
+            std::snprintf(note, note_size, "%s", host->keyboard_callback != nullptr ? "registered" : "cleared");
+            return EnvironmentResult::handled;
+        }
+
+        case RETRO_ENVIRONMENT_GET_INPUT_BITMASKS:
+        {
+            // Specified with NULL data: returning true IS the answer
+            // ("RETRO_DEVICE_ID_JOYPAD_MASK works"). No data check on purpose.
+            return EnvironmentResult::handled;
+        }
+
         case RETRO_ENVIRONMENT_SET_CONTROLLER_INFO:
         {
             if (data == nullptr)
@@ -625,7 +623,7 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
             return EnvironmentResult::handled;
         }
 
-        // --- Informational: accepted, stored later when a feature needs it --
+        // --- Savestates, and commands accepted but not used yet --------------
 
         case RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS:
         {
