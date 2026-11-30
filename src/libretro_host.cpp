@@ -166,7 +166,8 @@ static void game_loaded(LibretroHost* host)
     host_log(LogLevel::info, "Audio: %.1f Hz", host->av_info.timing.sample_rate);
 }
 
-bool libretro_host_load_game(LibretroHost* host, const char* content_path)
+// Both ways of starting a game need a core that is initialized and no game loaded.
+static bool can_load_game(const LibretroHost* host)
 {
     if (!host->core_initialized)
     {
@@ -176,6 +177,15 @@ bool libretro_host_load_game(LibretroHost* host, const char* content_path)
     if (host->game_loaded)
     {
         host_log(LogLevel::error, "Content is already loaded; unload it first");
+        return false;
+    }
+    return true;
+}
+
+bool libretro_host_load_game(LibretroHost* host, const char* content_path)
+{
+    if (!can_load_game(host))
+    {
         return false;
     }
 
@@ -256,14 +266,8 @@ static void free_special_content(LibretroHost* host)
 
 bool libretro_host_load_game_special(LibretroHost* host, const char* ident, const char* const* paths, uint32_t path_count)
 {
-    if (!host->core_initialized)
+    if (!can_load_game(host))
     {
-        host_log(LogLevel::error, "Load a core before loading content");
-        return false;
-    }
-    if (host->game_loaded)
-    {
-        host_log(LogLevel::error, "Content is already loaded; unload it first");
         return false;
     }
     const LibretroSubsystem* subsystem = libretro_subsystem_find(&host->subsystems, ident);
