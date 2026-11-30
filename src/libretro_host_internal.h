@@ -28,3 +28,6 @@ bool libretro_host_set_special_game_name(LibretroHost* host);
 void libretro_host_set_memory_files(LibretroHost* host);
 void libretro_host_set_special_memory_files(LibretroHost* host, const LibretroSubsystem* subsystem);
 void libretro_host_load_memory_regions(LibretroHost* host);
+
+// libretro_host_events.cpp
+void libretro_host_tell_event(LibretroHost* host, LibretroHostEvent event, const uint8_t* data, uint32_t size);
