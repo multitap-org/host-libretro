@@ -7,7 +7,7 @@
 
 #include "host_log.h"
 #include "libretro.h"
-#include "libretro_host.h"
+#include "libretro_host_internal.h"
 
 // ---------------------------------------------------------------------------
 // Core log interface (RETRO_ENVIRONMENT_GET_LOG_INTERFACE)

@@ -482,9 +482,3 @@ bool libretro_host_peek_core(const char* core_path, LibretroCoreInfo* info);
 // the core's list (case-insensitive; an empty list accepts anything), or, for
 // no content (nullptr or ""), if the core supports running without content.
 bool libretro_core_info_accepts(const LibretroCoreInfo* info, const char* content_path);
-
-// --- Callbacks (libretro_host_callbacks.cpp) --------------------------------
-
-// The rumble callback handed to cores (GET_RUMBLE_INTERFACE); it writes
-// into the current host's `rumble`. For libretro_environment.cpp.
-retro_set_rumble_state_t libretro_host_rumble_callback();
