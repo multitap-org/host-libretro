@@ -16,7 +16,7 @@
 //
 // Multi-instancing: libretro callbacks carry no userdata pointer, so the host
 // keeps ONE thread_local "current instance" pointer. It is set right before
-// every call into the core and cleared right after (see libretro_host.cpp).
+// every call into the core and cleared right after (see libretro_host_callbacks.cpp).
 // That is the only hidden global state in the host, by design.
 
 #include <cstddef>
