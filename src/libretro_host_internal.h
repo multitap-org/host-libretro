@@ -20,3 +20,11 @@ int16_t RETRO_CALLCONV libretro_host_input_state_callback(unsigned port, unsigne
 
 // libretro_host.cpp
 bool libretro_host_copy_path(char* destination, size_t destination_size, const char* source, const char* what);
+
+// libretro_host_files.cpp
+bool libretro_host_game_file_path(const LibretroHost* host, const char* directory, const char* extension, char* out, size_t out_size);
+bool libretro_host_set_game_name(LibretroHost* host);
+bool libretro_host_set_special_game_name(LibretroHost* host);
+void libretro_host_set_memory_files(LibretroHost* host);
+void libretro_host_set_special_memory_files(LibretroHost* host, const LibretroSubsystem* subsystem);
+void libretro_host_load_memory_regions(LibretroHost* host);
