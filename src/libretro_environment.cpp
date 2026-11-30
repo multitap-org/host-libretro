@@ -723,11 +723,10 @@ static const char* command_name(uint32_t command)
 bool libretro_environment_handle(LibretroHost* host, uint32_t command, void* data)
 {
     char note[256] = {};
-    EnvironmentResult result = EnvironmentResult::not_supported;
 
     // Each handled command checks `data` itself: some commands are specified with
     // NULL data (SHUTDOWN, GET_INPUT_BITMASKS...), so a blanket check is wrong.
-    result = handle_command(host, command, data, note, sizeof(note));
+    EnvironmentResult result = handle_command(host, command, data, note, sizeof(note));
 
     // The low 16 bits are the command number; EXPERIMENTAL (0x10000) and PRIVATE (0x20000) sit above.
     uint32_t index = command & 0xFFFFu;
