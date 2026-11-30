@@ -41,11 +41,6 @@ void libretro_host_leave(LibretroHost* host)
     g_current_host = nullptr;
 }
 
-LibretroHost* libretro_host_current()
-{
-    return g_current_host;
-}
-
 // ---------------------------------------------------------------------------
 // Callbacks given to the core
 // ---------------------------------------------------------------------------

@@ -488,6 +488,3 @@ bool libretro_core_info_accepts(const LibretroCoreInfo* info, const char* conten
 // The rumble callback handed to cores (GET_RUMBLE_INTERFACE); it writes
 // into the current host's `rumble`. For libretro_environment.cpp.
 retro_set_rumble_state_t libretro_host_rumble_callback();
-
-// The instance the core is currently running in, or nullptr outside core calls.
-LibretroHost* libretro_host_current();
