@@ -153,6 +153,9 @@ struct LibretroSpecialContent
 struct LibretroHost
 {
     LibretroCore core = {};
+    // Why the last libretro_host_load_core failed (none after a load that
+    // worked): libretro_core_error_key gives the key an app shows.
+    LibretroCoreError load_error = LibretroCoreError::none;
 
     // Our own copies: the core may keep the pointers we give it, so these
     // must live as long as the core is loaded.
@@ -259,6 +262,13 @@ struct LibretroHost
 
 // --- Lifecycle (libretro_host.cpp) ------------------------------------------
 
+// False when the core can't start; host->load_error says why. A core library
+// another host in this process has loaded now (however its path is spelled:
+// a symlink, "dir//core.so"; the linked core too) is refused with
+// already_loaded and a log line: a libretro core is one global instance, and
+// a second retro_set_environment / retro_init on it would break the first.
+// Once that host unloads it, it loads again (also when the OS keeps the
+// library mapped after closing it, as with some C++ cores).
 bool libretro_host_load_core(LibretroHost* host, const char* core_path, const LibretroHostConfig* config);
 
 // content_path == nullptr starts the core without content (needs SET_SUPPORT_NO_GAME).

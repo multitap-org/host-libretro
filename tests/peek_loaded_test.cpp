@@ -1,12 +1,16 @@
 // Checks that the host refuses to peek a core whose library is already loaded,
 // however its path is spelled (fix for review 2026-11-12, fix 1): peeking the
-// running core would call retro_set_environment a second time on it.
+// running core would call retro_set_environment a second time on it. And that
+// a second host refuses to load it (core-reload, 2026-12-01), with the code
+// already_loaded, until the first unloads it.
 //
 // Usage: host_libretro_peek_loaded_test <core> <same core, other spelling>...
 //   1. load <core> in a host and run a few frames;
 //   2. peek every other spelling: must fail with already_loaded;
-//   3. the loaded core must still run frames;
-//   4. after unloading, peeking those spellings must work again.
+//   3. load every spelling in a second host: must fail with already_loaded;
+//   4. the loaded core must still run frames;
+//   5. after unloading, peeking those spellings works again, and so does
+//      loading them in the second host, one after the other.
 //
 // Exit code 0 = all checks passed. Each failure is printed.
 
@@ -62,10 +66,32 @@ int main(int argc, char** argv)
         std::printf("peek %s while loaded: %s\n", argv[i], peeked ? "allowed" : info.error);
     }
 
-    check(loaded && run_frames(host, 5), "the loaded core still runs frames after the refused peeks", argv[1]);
+    LibretroHost* second = new LibretroHost{};
+    for (int i = 1; i < argc; i++)
+    {
+        bool again = libretro_host_load_core(second, argv[i], &config);
+        check(!again, "a second host's load of a loaded core refused", argv[i]);
+        check(second->load_error == LibretroCoreError::already_loaded, "its load_error is already_loaded", argv[i]);
+        check(second->core.library.handle == nullptr, "and it holds nothing", argv[i]);
+        if (again)
+        {
+            libretro_host_unload_core(second);
+        }
+    }
+
+    check(loaded && run_frames(host, 5), "the loaded core still runs frames after the refused peeks and loads", argv[1]);
 
     libretro_host_unload_core(host);
     delete host;
+
+    for (int i = 1; i < argc; i++)
+    {
+        bool again = libretro_host_load_core(second, argv[i], &config);
+        check(again && second->load_error == LibretroCoreError::none, "after the unload, a second host loads it",
+              argv[i]);
+        libretro_host_unload_core(second);
+    }
+    delete second;
 
     for (int i = 1; i < argc; i++)
     {

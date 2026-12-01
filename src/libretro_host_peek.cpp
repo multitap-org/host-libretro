@@ -110,6 +110,17 @@ bool libretro_host_peek_core(const char* core_path, LibretroCoreInfo* info)
         delete host;
         return false;
     }
+    // A host that opened it between the check above and our open (a load on
+    // another thread): the same refusal.
+    if (!libretro_host_claim_library(&host->core.library))
+    {
+        libretro_core_unload(&host->core);
+        copy_text(info->error, sizeof(info->error), "already loaded (running?): not peeked");
+        info->already_loaded = true;
+        info->error_code = LibretroCoreError::already_loaded;
+        delete host;
+        return false;
+    }
 
     libretro_host_enter(host);
     info->api_version = host->core.retro_api_version();

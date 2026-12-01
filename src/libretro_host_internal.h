@@ -35,3 +35,6 @@ void libretro_host_load_memory_regions(LibretroHost* host);
 
 // libretro_host_events.cpp
 void libretro_host_tell_event(LibretroHost* host, LibretroHostEvent event, const uint8_t* data, uint32_t size);
+
+bool libretro_host_claim_library(const DynamicLibrary* library);
+void libretro_host_release_library(const DynamicLibrary* library);
