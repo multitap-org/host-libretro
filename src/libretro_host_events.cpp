@@ -66,7 +66,7 @@ bool libretro_host_set_option(LibretroHost* host, const char* key, const char* v
 
 bool libretro_host_keyboard_event(LibretroHost* host, bool down, unsigned keycode, uint32_t character, uint16_t modifiers)
 {
-    if (host->keyboard_callback == nullptr || !host->core_initialized)
+    if (host->keyboard_callback == nullptr || !host->core_initialized || !host->game_loaded)
     {
         return false;
     }
@@ -112,6 +112,12 @@ void libretro_host_text_input_answer(LibretroHost* host, const char* text)
         if (length > LIBRETRO_TEXT_ANSWER_MAX)
         {
             length = LIBRETRO_TEXT_ANSWER_MAX;
+            // Not in the middle of a UTF-8 character: the recorded answer
+            // must stay valid text.
+            while (length > 0 && (static_cast<uint8_t>(text[length]) & 0xC0) == 0x80)
+            {
+                length--;
+            }
         }
         data[0] = 1;
         std::memcpy(data + 1, text, length);

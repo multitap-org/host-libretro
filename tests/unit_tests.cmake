@@ -12,6 +12,21 @@ set_tests_properties(host_libretro_state_memory PROPERTIES
     PASS_REGULAR_EXPRESSION "state memory: all checks passed"
     FAIL_REGULAR_EXPRESSION "FAIL|${TEST_CORE_ERRORS}")
 
+# The callbacks' own-thread log (once, not per sample) and a long text answer's
+# cut at a UTF-8 character. POSIX only (stderr is redirected with dup2).
+if(NOT WIN32)
+    add_executable(host_libretro_callbacks_test tests/callbacks_test.cpp)
+    target_link_libraries(host_libretro_callbacks_test PRIVATE host_libretro)
+    target_include_directories(host_libretro_callbacks_test PRIVATE src)
+    multitap_set_project_flags(host_libretro_callbacks_test)
+    add_test(NAME host_libretro_callbacks
+             COMMAND host_libretro_callbacks_test $<TARGET_FILE:test_core>
+                     "${CMAKE_CURRENT_BINARY_DIR}/callbacks_test_scratch")
+    set_tests_properties(host_libretro_callbacks PROPERTIES
+        PASS_REGULAR_EXPRESSION "callbacks: all checks passed"
+        FAIL_REGULAR_EXPRESSION "FAIL|${TEST_CORE_ERRORS}")
+endif()
+
 # The test core linked into the program: loaded, peeked and run by file name.
 add_executable(host_libretro_linked_core_test tests/linked_core_test.cpp tests/test_core.cpp)
 target_link_libraries(host_libretro_linked_core_test PRIVATE host_libretro_linked)

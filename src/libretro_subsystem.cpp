@@ -14,9 +14,7 @@ static void copy_text(char* out, size_t out_size, const char* text)
     std::snprintf(out, out_size, "%s", text != nullptr ? text : "");
 }
 
-// A memory extension becomes part of a file name: "srm" or ".srm" are fine,
-// anything with a path separator or nothing at all is not.
-static bool copy_memory_extension(char* out, const char* extension)
+bool libretro_subsystem_copy_memory_extension(char* out, const char* extension)
 {
     if (extension == nullptr)
     {
@@ -54,7 +52,7 @@ static void store_rom(LibretroSubsystemRom* out, const retro_subsystem_rom_info*
             break;
         }
         LibretroSubsystemMemory* memory = &out->memory[out->memory_count];
-        if (!copy_memory_extension(memory->extension, rom->memory[m].extension))
+        if (!libretro_subsystem_copy_memory_extension(memory->extension, rom->memory[m].extension))
         {
             host_log(LogLevel::warning, "Subsystem %s: memory type 0x%x has no usable extension, not saved", ident,
                      rom->memory[m].type);

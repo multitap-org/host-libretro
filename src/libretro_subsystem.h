@@ -33,6 +33,13 @@ struct LibretroSubsystemMemory
     char     extension[LIBRETRO_SUBSYSTEM_MEMORY_EXTENSION_MAX] = {};   // "srm", without the dot
 };
 
+// Copies a memory extension into `out` (LIBRETRO_SUBSYSTEM_MEMORY_EXTENSION_MAX
+// bytes), without a leading dot. It becomes part of a file name, so "srm" and
+// ".srm" are fine; nothing at all, a path separator ('/' or '\\'), or too
+// long to fit is not (false, `out` untouched). Also for extensions read back
+// from a file: the core catalog's cache can be edited by hand.
+bool libretro_subsystem_copy_memory_extension(char* out, const char* extension);
+
 // One content file of a subsystem.
 struct LibretroSubsystemRom
 {

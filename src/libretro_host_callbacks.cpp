@@ -59,6 +59,20 @@ bool RETRO_CALLCONV libretro_host_environment_callback(unsigned command, void* d
     return libretro_environment_handle(host, command, data);
 }
 
+// A core's own thread (audio, video) calls the callbacks with no current
+// host, once per sample or per frame: the first call of each thread says so,
+// the rest are quiet.
+static void log_no_instance(const char* callback)
+{
+    static thread_local bool told = false;
+    if (!told)
+    {
+        told = true;
+        host_log(LogLevel::error, "%s called with no current instance (from a thread of the core? further calls on this thread are not logged)",
+                 callback);
+    }
+}
+
 // The callbacks below find their host through g_current_host. They are only
 // valid inside retro_run (and load/unload); outside it they log and do nothing.
 
@@ -67,7 +81,7 @@ void RETRO_CALLCONV libretro_host_video_refresh_callback(const void* data, unsig
     LibretroHost* host = g_current_host;
     if (host == nullptr)
     {
-        host_log(LogLevel::error, "video_refresh called with no current instance");
+        log_no_instance("video_refresh");
         return;
     }
 
@@ -134,7 +148,7 @@ void RETRO_CALLCONV libretro_host_audio_sample_callback(int16_t left, int16_t ri
     LibretroHost* host = g_current_host;
     if (host == nullptr)
     {
-        host_log(LogLevel::error, "audio_sample called with no current instance");
+        log_no_instance("audio_sample");
         return;
     }
     int16_t frame[2] = { left, right };
@@ -146,7 +160,7 @@ size_t RETRO_CALLCONV libretro_host_audio_sample_batch_callback(const int16_t* d
     LibretroHost* host = g_current_host;
     if (host == nullptr)
     {
-        host_log(LogLevel::error, "audio_sample_batch called with no current instance");
+        log_no_instance("audio_sample_batch");
         return 0;
     }
     if (data == nullptr)

@@ -1,0 +1,132 @@
+// Checks two things of the host's callbacks: a core thread's calls (no current
+// host) are logged once, not at every sample; and a long text answer is kept
+// in the recorded event cut at a UTF-8 character, not through one.
+//
+// Usage: host_libretro_callbacks_test <test core>
+// Exit code 0 = all checks passed. Each failure is printed.
+
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <unistd.h>
+
+#include "host_log.h"
+#include "libretro_host.h"
+#include "libretro_host_internal.h"
+
+static int g_failures = 0;
+
+static void check(bool condition, const char* what)
+{
+    if (!condition)
+    {
+        std::printf("FAIL %s\n", what);
+        g_failures++;
+    }
+}
+
+static LibretroHostEvent g_event = LibretroHostEvent::reset;
+static uint8_t           g_data[512] = {};
+static uint32_t          g_size = 0;
+
+static void heard(void* userdata, LibretroHostEvent event, const uint8_t* data, uint32_t size)
+{
+    (void)userdata;
+    g_event = event;
+    g_size = size <= sizeof(g_data) ? size : 0;
+    if (g_size > 0)
+    {
+        std::memcpy(g_data, data, g_size);
+    }
+}
+
+// How many lines the log gets while `calls` runs: stderr goes to a file for
+// the time.
+static int log_lines_during(const char* scratch, void (*calls)())
+{
+    std::string path = std::string(scratch) + ".log";
+    std::fflush(stderr);
+    int saved = dup(2);
+    std::FILE* file = std::fopen(path.c_str(), "w+");
+    if (saved < 0 || file == nullptr)
+    {
+        return -1;
+    }
+    dup2(fileno(file), 2);
+    calls();
+    std::fflush(stderr);
+    dup2(saved, 2);
+    close(saved);
+    std::rewind(file);
+    int lines = 0;
+    for (int c = std::fgetc(file); c != EOF; c = std::fgetc(file))
+    {
+        lines += c == '\n' ? 1 : 0;
+    }
+    std::fclose(file);
+    std::remove(path.c_str());
+    return lines;
+}
+
+static void audio_calls_without_a_host()
+{
+    for (int i = 0; i < 1000; i++)
+    {
+        libretro_host_audio_sample_callback(1, 2);
+    }
+    libretro_host_video_refresh_callback(nullptr, 0, 0, 0);
+}
+
+int main(int argc, char** argv)
+{
+    if (argc < 3)
+    {
+        std::printf("FAIL usage: host_libretro_callbacks_test <test core> <scratch>\n");
+        return 1;
+    }
+    host_log_set_min_level(LogLevel::warning);
+
+    // The same thread, no current host: one line for the audio callback and
+    // one for the video one, not a thousand.
+    int lines = log_lines_during(argv[2], audio_calls_without_a_host);
+    check(lines >= 0 && lines <= 2, "calls with no current host are logged once per callback and thread");
+
+    LibretroHost* host = new LibretroHost{};
+    LibretroHostConfig config;
+    check(libretro_host_load_core(host, argv[1], &config) && libretro_host_load_game(host, nullptr), "test core loaded");
+    for (int i = 0; i < 3; i++)
+    {
+        libretro_host_run_frame(host);
+    }
+    check(host->text_input.mode == RETRO_EXT_TEXT_INPUT_TEXT, "the test core asks for text");
+    libretro_host_set_event_listener(host, heard, nullptr);
+
+    // "x" and 200 two-byte characters: the 256-byte cut falls between the
+    // two bytes of one.
+    std::string answer = "x";
+    for (int i = 0; i < 200; i++)
+    {
+        answer += "\xC3\xA9";
+    }
+    libretro_host_text_input_answer(host, answer.c_str());
+    check(g_event == LibretroHostEvent::text_answer && g_size > 2, "the answer is recorded");
+    if (g_size > 2)
+    {
+        size_t length = g_size - 2;   // the flag byte and the '\0'
+        check(g_data[0] == 1 && g_data[1 + length] == 0, "the recorded answer is ended");
+        check(length <= LIBRETRO_TEXT_ANSWER_MAX, "the recorded answer is cut to the maximum");
+        // Whole characters only: the text after the 'x' is pairs of C3 A9.
+        check((length - 1) % 2 == 0 && g_data[length] == 0xA9, "the cut does not split a character");
+    }
+
+    libretro_host_unload_core(host);
+    delete host;
+    if (g_failures == 0)
+    {
+        std::printf("callbacks: all checks passed\n");
+        return 0;
+    }
+    std::printf("%d check(s) failed\n", g_failures);
+    return 1;
+}
