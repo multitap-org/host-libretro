@@ -21,6 +21,8 @@
 //   test_core                 the normal core
 //   test_core_missing_symbol  built with TEST_CORE_OMIT_RUN: no retro_run export,
 //                             so the host must refuse to load it.
+//   test_core_api_version     built with TEST_CORE_API_VERSION=0: reports
+//                             another libretro API version, refused too.
 //
 // Global state is normal for a libretro core (the API has no instance
 // pointer), so this file uses file-local statics on purpose.
@@ -180,7 +182,11 @@ void retro_set_input_state(retro_input_state_t callback)                { g_inpu
 
 unsigned retro_api_version(void)
 {
+#if defined(TEST_CORE_API_VERSION)
+    return TEST_CORE_API_VERSION;
+#else
     return RETRO_API_VERSION;
+#endif
 }
 
 void retro_get_system_info(retro_system_info* info)

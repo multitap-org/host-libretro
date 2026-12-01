@@ -16,6 +16,14 @@ target_compile_definitions(test_core_missing_symbol PRIVATE TEST_CORE_OMIT_RUN=1
 set_target_properties(test_core_missing_symbol PROPERTIES PREFIX "" OUTPUT_NAME "test_core_missing_symbol_libretro")
 multitap_set_project_flags(test_core_missing_symbol)
 
+# Same core reporting another libretro API version: the host must refuse it too.
+add_library(test_core_api_version MODULE tests/test_core.cpp)
+target_link_libraries(test_core_api_version PRIVATE libretro_api)
+target_include_directories(test_core_api_version PRIVATE src)
+target_compile_definitions(test_core_api_version PRIVATE TEST_CORE_API_VERSION=0)
+set_target_properties(test_core_api_version PROPERTIES PREFIX "" OUTPUT_NAME "test_core_api_version_libretro")
+multitap_set_project_flags(test_core_api_version)
+
 set(TEST_CONTENT_GOOD "${CMAKE_CURRENT_BINARY_DIR}/test_content_good.bin")
 set(TEST_CONTENT_BAD  "${CMAKE_CURRENT_BINARY_DIR}/test_content_bad.bin")
 file(WRITE "${TEST_CONTENT_GOOD}" "MULTITAP test content\n")

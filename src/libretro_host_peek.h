@@ -14,10 +14,27 @@
 constexpr size_t LIBRETRO_INFO_TEXT_MAX = 256;
 constexpr size_t LIBRETRO_EXTENSIONS_MAX = 1024;
 
+// Why a core isn't usable, as a code (LibretroCoreInfo::error_code): for an
+// app to say it in its own words (libretro_core_error_key) and to tell a bad
+// file from a broken core. frontend-libretro's catalog cache keeps it by its
+// key (libretro_core_error_key), never by number.
+enum class LibretroCoreError
+{
+    none,             // usable
+    path_too_long,    // the core's path doesn't fit LIBRETRO_PATH_MAX
+    already_loaded,   // the library is loaded in this process (running?): not peeked
+    cant_load,        // the OS couldn't load the library (no such file, not a library, another architecture, a missing dependency)
+    missing_symbol,   // the library loaded but a retro_* function is missing
+    api_version,      // retro_api_version() isn't RETRO_API_VERSION
+    crashed,          // frontend-libretro's catalog: it crashed the app while it was peeked
+    unknown,          // a reason this version doesn't know (a newer cache file)
+};
+
 struct LibretroCoreInfo
 {
-    bool     usable = false;                          // false: see `error`
+    bool     usable = false;                          // false: see `error` (English) and `error_code`
     char     error[LIBRETRO_INFO_TEXT_MAX] = {};
+    LibretroCoreError error_code = LibretroCoreError::none;   // set wherever `error` is
     bool     already_loaded = false;                  // refused: the library is loaded in this process (running?)
 
     char     name[LIBRETRO_INFO_TEXT_MAX]    = {};    // retro_system_info.library_name
@@ -35,7 +52,8 @@ struct LibretroCoreInfo
 // Loads the core only far enough to ask it about itself: retro_set_environment
 // (catches SET_SUPPORT_NO_GAME, core options, ...) and retro_get_system_info,
 // never retro_init, then unloads it. Same approach as RetroArch's system info
-// probe. Returns false if the file isn't a usable core (info->error says why).
+// probe. Returns false if the file isn't a usable core (info->error says why,
+// info->error_code which case it was).
 // Uses its own temporary host, so other cores can keep running. A core whose
 // library is already loaded in this process (running in another host, however
 // its path is spelled) is refused (info->already_loaded): peeking would run
@@ -46,3 +64,15 @@ bool libretro_host_peek_core(const char* core_path, LibretroCoreInfo* info);
 // the core's list (case-insensitive; an empty list accepts anything), or, for
 // no content (nullptr or ""), if the core supports running without content.
 bool libretro_core_info_accepts(const LibretroCoreInfo* info, const char* content_path);
+
+// A stable key per reason ("core_error_missing_symbol"; "" for none): the key
+// an app gives its words in its strings table, so the reason can be
+// translated. The key never changes once shipped; a new reason gets a new key.
+const char* libretro_core_error_key(LibretroCoreError error);
+// The English words for that key (what the apps' tables carry as the English
+// text): for logs and for an app without a table. "" for none.
+const char* libretro_core_error_english(LibretroCoreError error);
+// The reason whose key is `key` (libretro_core_error_key): none for "" or
+// nullptr, unknown for a key this version doesn't have. For files that keep
+// the reason by its key (frontend-libretro's catalog cache).
+LibretroCoreError libretro_core_error_from_key(const char* key);

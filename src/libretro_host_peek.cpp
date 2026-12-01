@@ -87,6 +87,7 @@ bool libretro_host_peek_core(const char* core_path, LibretroCoreInfo* info)
     if (!libretro_host_copy_path(host->core_path, sizeof(host->core_path), core_path, "Core"))
     {
         copy_text(info->error, sizeof(info->error), "path too long");
+        info->error_code = LibretroCoreError::path_too_long;
         delete host;
         return false;
     }
@@ -97,12 +98,15 @@ bool libretro_host_peek_core(const char* core_path, LibretroCoreInfo* info)
     {
         copy_text(info->error, sizeof(info->error), "already loaded (running?): not peeked");
         info->already_loaded = true;
+        info->error_code = LibretroCoreError::already_loaded;
         delete host;
         return false;
     }
-    if (!libretro_core_load(&host->core, host->core_path))
+    bool missing_symbol = false;
+    if (!libretro_core_load_why(&host->core, host->core_path, &missing_symbol))
     {
         copy_text(info->error, sizeof(info->error), "not a usable libretro core (can't load it, or a retro_* symbol is missing)");
+        info->error_code = missing_symbol ? LibretroCoreError::missing_symbol : LibretroCoreError::cant_load;
         delete host;
         return false;
     }
@@ -114,6 +118,7 @@ bool libretro_host_peek_core(const char* core_path, LibretroCoreInfo* info)
         libretro_host_leave(host);
         std::snprintf(info->error, sizeof(info->error), "libretro API version %u, we support %u", info->api_version,
                       RETRO_API_VERSION);
+        info->error_code = LibretroCoreError::api_version;
         libretro_host_unload_core(host);
         delete host;
         return false;
@@ -152,4 +157,74 @@ bool libretro_core_info_accepts(const LibretroCoreInfo* info, const char* conten
         return info->supports_no_game;
     }
     return libretro_extensions_accept(info->extensions, content_path);
+}
+
+const char* libretro_core_error_key(LibretroCoreError error)
+{
+    // No default: a new reason must get its key here (the compiler says so).
+    switch (error)
+    {
+    case LibretroCoreError::none:
+        return "";
+    case LibretroCoreError::path_too_long:
+        return "core_error_path_too_long";
+    case LibretroCoreError::already_loaded:
+        return "core_error_already_loaded";
+    case LibretroCoreError::cant_load:
+        return "core_error_cant_load";
+    case LibretroCoreError::missing_symbol:
+        return "core_error_missing_symbol";
+    case LibretroCoreError::api_version:
+        return "core_error_api_version";
+    case LibretroCoreError::crashed:
+        return "core_error_crashed";
+    case LibretroCoreError::unknown:
+        return "core_error_unknown";
+    }
+    return "core_error_unknown";
+}
+
+const char* libretro_core_error_english(LibretroCoreError error)
+{
+    switch (error)
+    {
+    case LibretroCoreError::none:
+        return "";
+    case LibretroCoreError::path_too_long:
+        return "ITS PATH IS TOO LONG";
+    case LibretroCoreError::already_loaded:
+        return "IN USE (RUNNING?): NOT INSPECTED";
+    case LibretroCoreError::cant_load:
+        return "NOT A LIBRARY THIS SYSTEM CAN LOAD";
+    case LibretroCoreError::missing_symbol:
+        return "BROKEN CORE: A LIBRETRO FUNCTION IS MISSING";
+    case LibretroCoreError::api_version:
+        return "MADE FOR ANOTHER LIBRETRO API VERSION";
+    case LibretroCoreError::crashed:
+        return "IT CRASHED THE APP WHILE IT WAS INSPECTED";
+    case LibretroCoreError::unknown:
+        return "NOT A USABLE CORE";
+    }
+    return "NOT A USABLE CORE";
+}
+
+LibretroCoreError libretro_core_error_from_key(const char* key)
+{
+    if (key == nullptr || key[0] == '\0')
+    {
+        return LibretroCoreError::none;
+    }
+    static const LibretroCoreError ALL[] = {
+        LibretroCoreError::path_too_long, LibretroCoreError::already_loaded, LibretroCoreError::cant_load,
+        LibretroCoreError::missing_symbol, LibretroCoreError::api_version, LibretroCoreError::crashed,
+        LibretroCoreError::unknown,
+    };
+    for (LibretroCoreError error : ALL)
+    {
+        if (std::strcmp(key, libretro_core_error_key(error)) == 0)
+        {
+            return error;
+        }
+    }
+    return LibretroCoreError::unknown;
 }

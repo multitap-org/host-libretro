@@ -44,6 +44,11 @@ struct LibretroCore
 // Opens the library and resolves all retro_* symbols. Fails (and closes the
 // library again) if any symbol is missing: a core missing one is broken.
 bool libretro_core_load(LibretroCore* core, const char* path);
+// The same, and on failure says which of the two it was: `*missing_symbol`
+// is true when the library opened but a retro_* symbol is missing, false
+// when the OS couldn't load the library at all (no such file, not a library,
+// another architecture, a missing dependency). Left false on success.
+bool libretro_core_load_why(LibretroCore* core, const char* path, bool* missing_symbol);
 
 // Closes the library and clears every pointer. Safe on an unloaded core.
 // The caller must have called retro_deinit() first if retro_init() ran.

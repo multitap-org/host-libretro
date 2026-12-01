@@ -58,6 +58,7 @@ int main(int argc, char** argv)
         bool peeked = libretro_host_peek_core(argv[i], &info);
         check(!peeked, "peek of a loaded core refused", argv[i]);
         check(info.already_loaded, "refusal says already_loaded", argv[i]);
+        check(info.error_code == LibretroCoreError::already_loaded, "refusal's code is already_loaded", argv[i]);
         std::printf("peek %s while loaded: %s\n", argv[i], peeked ? "allowed" : info.error);
     }
 
@@ -71,6 +72,7 @@ int main(int argc, char** argv)
         LibretroCoreInfo info = {};
         bool peeked = libretro_host_peek_core(argv[i], &info);
         check(peeked && !info.already_loaded, "peek after unload works", argv[i]);
+        check(info.error_code == LibretroCoreError::none, "a usable core's code is none", argv[i]);
         std::printf("peek %s after unload: %s\n", argv[i], peeked ? info.name : info.error);
     }
 

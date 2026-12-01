@@ -15,6 +15,13 @@ static bool check_symbol(GenericFunction function, const char* name, const char*
 
 bool libretro_core_load(LibretroCore* core, const char* path)
 {
+    bool missing_symbol = false;
+    return libretro_core_load_why(core, path, &missing_symbol);
+}
+
+bool libretro_core_load_why(LibretroCore* core, const char* path, bool* missing_symbol)
+{
+    *missing_symbol = false;
     if (!dynamic_library_open(&core->library, path))
     {
         return false;
@@ -129,6 +136,7 @@ bool libretro_core_load(LibretroCore* core, const char* path)
 
     if (!all_found)
     {
+        *missing_symbol = true;
         libretro_core_unload(core);
         return false;
     }

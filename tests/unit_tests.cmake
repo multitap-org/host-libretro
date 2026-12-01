@@ -52,6 +52,21 @@ set_tests_properties(host_libretro_peek_loaded PROPERTIES
     PASS_REGULAR_EXPRESSION "peek loaded: all checks passed"
     FAIL_REGULAR_EXPRESSION "${TEST_CORE_ERRORS}")
 
+# Why a peek failed, as a code (LibretroCoreError): each failure the tests can
+# produce, and the keys apps translate.
+add_executable(host_libretro_peek_errors_test tests/peek_errors_test.cpp)
+target_link_libraries(host_libretro_peek_errors_test PRIVATE host_libretro)
+multitap_set_project_flags(host_libretro_peek_errors_test)
+set(TEST_NOT_A_CORE "${CMAKE_CURRENT_BINARY_DIR}/not_a_core_libretro${CMAKE_SHARED_MODULE_SUFFIX}")
+file(WRITE "${TEST_NOT_A_CORE}" "not a library\n")
+add_test(NAME host_libretro_peek_errors
+         COMMAND host_libretro_peek_errors_test $<TARGET_FILE:test_core> $<TARGET_FILE:test_core_missing_symbol>
+                 $<TARGET_FILE:test_core_api_version> "${TEST_NOT_A_CORE}"
+                 "${CMAKE_CURRENT_BINARY_DIR}/no_such_core_libretro${CMAKE_SHARED_MODULE_SUFFIX}")
+set_tests_properties(host_libretro_peek_errors PROPERTIES
+    PASS_REGULAR_EXPRESSION "peek errors: all checks passed"
+    FAIL_REGULAR_EXPRESSION "FAIL|${TEST_CORE_ERRORS}")
+
 # Pixel format conversion (all three libretro formats -> XRGB8888 + alpha).
 add_executable(host_libretro_video_test tests/video_conversion_test.cpp)
 target_link_libraries(host_libretro_video_test PRIVATE host_libretro)
