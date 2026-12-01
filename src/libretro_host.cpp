@@ -398,6 +398,7 @@ void libretro_host_unload_game(LibretroHost* host)
     free_special_content(host);
     host->game_name[0] = '\0';
     host->memory_files.clear();
+    host->unreadable_states.clear();
 }
 
 // ---------------------------------------------------------------------------

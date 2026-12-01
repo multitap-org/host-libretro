@@ -135,7 +135,8 @@ struct LibretroMemoryFile
     unsigned type = 0;                              // retro_get_memory_data(type)
     char     label[LIBRETRO_MEMORY_LABEL_MAX] = {}; // for the log: "SRAM", "Game Boy ROM .sav"
     char     path[LIBRETRO_PATH_MAX] = {};
-    // The file exists but could not be read at load: the core holds blank RAM,
+    // The file exists but could not be read at load (or can't be told: no
+    // permission on its folder, host_fs_access): the core holds blank RAM,
     // and saving would overwrite the player's real save with it.
     bool     skip_save = false;
 };
@@ -180,6 +181,10 @@ struct LibretroHost
 
     // The memory regions kept in files for this game (set when it loads).
     std::vector<LibretroMemoryFile> memory_files;
+
+    // Savestate slots whose file was there but unreadable this game
+    // (libretro_host_state_unreadable): never saved over until the next game.
+    std::vector<uint32_t> unreadable_states;
 
     bool core_initialized = false;   // retro_init() ran
     bool game_loaded      = false;   // retro_load_game() succeeded
@@ -324,6 +329,13 @@ bool libretro_core_short_name(const char* core_path, char* out, size_t out_size)
 // every so often so a crash loses little. Returns false if anything failed (logged).
 bool libretro_host_save_memory(LibretroHost* host);
 
+// A save file of this game (SRAM, RTC, a subsystem cart's) is there but could
+// not be read when it loaded (no permission on it or its folder, an I/O
+// error): the game runs as a new one, and that file is not written this
+// session, so the real save is kept. For the app to tell the player (an
+// unreadable save must not look like a new game). False when nothing runs.
+bool libretro_host_save_unreadable(const LibretroHost* host);
+
 // --- Savestates (libretro_host_states.cpp) ----------------------------------
 
 // Savestates: retro_serialize into <states_directory>/<core>/<game>.state<slot>,
@@ -333,8 +345,16 @@ bool libretro_host_save_memory(LibretroHost* host);
 // Savestate slots: any number, one file each (<game>.state<N>). How many a
 // frontend offers is its own limit (Andrés, 2026-11-25: the host takes any
 // slot, the frontend decides the range).
+// A slot whose file is there but unreadable is neither loaded nor saved over
+// (libretro_host_state_unreadable says so).
 bool libretro_host_save_state(LibretroHost* host, uint32_t slot);
 bool libretro_host_load_state(LibretroHost* host, uint32_t slot);
+
+// Was `slot`'s file found unreadable this game (no permission on it or its
+// folder, an I/O error), by a load or a save of it? Then it is not an empty
+// slot: the app says so instead of "empty", and the slot is never saved over
+// until the next game loads. Ask it after a load or save returned false.
+bool libretro_host_state_unreadable(const LibretroHost* host, uint32_t slot);
 
 // The file a slot uses (whether or not it exists yet). False if states_directory is empty.
 bool libretro_host_state_path(const LibretroHost* host, uint32_t slot, char* out, size_t out_size);

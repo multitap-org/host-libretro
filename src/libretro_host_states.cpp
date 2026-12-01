@@ -49,12 +49,41 @@ static size_t state_size(LibretroHost* host)
     return size;
 }
 
+bool libretro_host_state_unreadable(const LibretroHost* host, uint32_t slot)
+{
+    for (size_t i = 0; i < host->unreadable_states.size(); i++)
+    {
+        if (host->unreadable_states[i] == slot)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void state_mark_unreadable(LibretroHost* host, uint32_t slot)
+{
+    if (!libretro_host_state_unreadable(host, slot))
+    {
+        host->unreadable_states.push_back(slot);
+    }
+}
+
 bool libretro_host_save_state(LibretroHost* host, uint32_t slot)
 {
     char path[LIBRETRO_PATH_MAX] = {};
     if (!libretro_host_state_path(host, slot, path, sizeof(path)))
     {
         host_log(LogLevel::error, "Savestate: slot %u has no file (no data directory)", slot);
+        return false;
+    }
+    // A state we can't read is the player's, whatever it holds: not written
+    // over (save-permission), like the SRAM that couldn't be read.
+    if (libretro_host_state_unreadable(host, slot) || host_fs_access(path) == HostFsAccess::unreadable)
+    {
+        state_mark_unreadable(host, slot);
+        host_log(LogLevel::error, "Savestate: slot %u's file %s is there but unreadable: not saving over it", slot,
+                 path);
         return false;
     }
     size_t size = state_size(host);
@@ -96,7 +125,9 @@ bool libretro_host_load_state(LibretroHost* host, uint32_t slot)
         host_log(LogLevel::error, "Savestate: can't load slot %u (nothing running, or no data directory)", slot);
         return false;
     }
-    if (!host_fs_exists(path))
+    // host_fs_access (save-permission): "empty" only when nothing is there.
+    HostFsAccess access = host_fs_access(path);
+    if (access == HostFsAccess::missing)
     {
         host_log(LogLevel::warning, "Savestate: slot %u is empty (%s)", slot, path);
         return false;
@@ -104,8 +135,11 @@ bool libretro_host_load_state(LibretroHost* host, uint32_t slot)
 
     uint8_t* data = nullptr;
     size_t size = 0;
-    if (!host_fs_read_file(path, &data, &size))
+    if (access == HostFsAccess::unreadable || !host_fs_read_file(path, &data, &size))
     {
+        state_mark_unreadable(host, slot);
+        host_log(LogLevel::error, "Savestate: slot %u's file %s is there but unreadable: not loaded, not saved over",
+                 slot, path);
         return false;
     }
     // The core decides whether the size is acceptable (some cores' sizes vary

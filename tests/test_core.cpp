@@ -162,6 +162,7 @@ static uint32_t g_frame = 0;
 static uint32_t g_mix   = 0;
 [[maybe_unused]] static bool g_fast = false;   // unused without retro_run (TEST_CORE_OMIT_RUN)
 static uint8_t g_ram[16] = {};
+static uint8_t g_save_ram[32] = {};   // a normal start's save RAM (kept by the host in <game>.srm)
 #if !defined(TEST_CORE_OMIT_RUN)
 static int g_context_last = -1;   // what retro_run last logged
 #endif
@@ -550,6 +551,10 @@ void* retro_get_memory_data(unsigned id)
     {
         return g_cart_b_ram;
     }
+    if (!g_special_loaded && id == RETRO_MEMORY_SAVE_RAM)
+    {
+        return g_save_ram;
+    }
     return id == RETRO_MEMORY_SYSTEM_RAM ? g_ram : nullptr;
 }
 
@@ -562,6 +567,10 @@ size_t retro_get_memory_size(unsigned id)
     if (g_special_loaded && id == TEST_CORE_MEMORY_CART_B)
     {
         return sizeof(g_cart_b_ram);
+    }
+    if (!g_special_loaded && id == RETRO_MEMORY_SAVE_RAM)
+    {
+        return sizeof(g_save_ram);
     }
     return id == RETRO_MEMORY_SYSTEM_RAM ? sizeof(g_ram) : 0;
 }

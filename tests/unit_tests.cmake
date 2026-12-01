@@ -27,6 +27,20 @@ if(NOT WIN32)
         FAIL_REGULAR_EXPRESSION "FAIL|${TEST_CORE_ERRORS}")
 endif()
 
+# A save or savestate without read permission (on it or its folder) is not a
+# new game or an empty slot, and is never written over. POSIX only (chmod).
+if(NOT WIN32)
+    add_executable(host_libretro_save_permission_test tests/save_permission_test.cpp)
+    target_link_libraries(host_libretro_save_permission_test PRIVATE host_libretro)
+    multitap_set_project_flags(host_libretro_save_permission_test)
+    add_test(NAME host_libretro_save_permission
+             COMMAND host_libretro_save_permission_test $<TARGET_FILE:test_core>
+                     "${CMAKE_CURRENT_BINARY_DIR}/save_permission_scratch")
+    set_tests_properties(host_libretro_save_permission PROPERTIES
+        PASS_REGULAR_EXPRESSION "save permission: all checks passed"
+        FAIL_REGULAR_EXPRESSION "FAIL|${TEST_CORE_ERRORS}")
+endif()
+
 # The test core linked into the program: loaded, peeked and run by file name.
 add_executable(host_libretro_linked_core_test tests/linked_core_test.cpp tests/test_core.cpp)
 target_link_libraries(host_libretro_linked_core_test PRIVATE host_libretro_linked)

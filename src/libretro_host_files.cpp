@@ -183,7 +183,11 @@ void libretro_host_load_memory_regions(LibretroHost* host)
         {
             continue;
         }
-        if (!host_fs_exists(file->path))
+        // host_fs_access, not host_fs_exists (save-permission): a save in a
+        // folder that can't be entered looks missing to host_fs_exists, and
+        // the blank RAM of a "new game" would be saved over it at unload.
+        HostFsAccess access = host_fs_access(file->path);
+        if (access == HostFsAccess::missing)
         {
             host_log(LogLevel::info, "%s: %zu bytes, no %s yet (new game)", file->label, size, file->path);
             continue;
@@ -191,7 +195,7 @@ void libretro_host_load_memory_regions(LibretroHost* host)
 
         uint8_t* file_data = nullptr;
         size_t file_size = 0;
-        if (!host_fs_read_file(file->path, &file_data, &file_size))
+        if (access == HostFsAccess::unreadable || !host_fs_read_file(file->path, &file_data, &file_size))
         {
             // The file is there but unreadable (locked, no permission): the core
             // runs on blank RAM. Saving at unload would replace the real save
@@ -216,6 +220,22 @@ void libretro_host_load_memory_regions(LibretroHost* host)
             host_log(LogLevel::info, "%s: loaded %zu bytes from %s", file->label, size, file->path);
         }
     }
+}
+
+bool libretro_host_save_unreadable(const LibretroHost* host)
+{
+    if (!host->game_loaded)
+    {
+        return false;
+    }
+    for (size_t i = 0; i < host->memory_files.size(); i++)
+    {
+        if (host->memory_files[i].skip_save)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool libretro_host_save_memory(LibretroHost* host)
