@@ -7,6 +7,8 @@
 
 #include <cstdio>
 #include <cstring>
+#include <mutex>
+#include <vector>
 
 #include "host_fs.h"
 #include "host_log.h"
@@ -63,13 +65,52 @@ static void apply_port_devices(LibretroHost* host)
 // Core
 // ---------------------------------------------------------------------------
 
+// The core libraries the hosts of this process have open now, by their
+// handle (the OS gives the same one for every spelling of a path; the linked
+// core has one too), under a lock: hosts may live on different threads (a
+// peek runs on the catalog's).
+static std::mutex         g_claimed_lock;
+static std::vector<void*> g_claimed;
+
+// After opening: false if another host has it open (the caller closes its own
+// open and refuses).
+bool libretro_host_claim_library(const DynamicLibrary* library)
+{
+    std::lock_guard<std::mutex> guard(g_claimed_lock);
+    for (void* handle : g_claimed)
+    {
+        if (handle == library->handle)
+        {
+            return false;
+        }
+    }
+    g_claimed.push_back(library->handle);
+    return true;
+}
+
+// Before closing. A library never claimed is fine.
+void libretro_host_release_library(const DynamicLibrary* library)
+{
+    std::lock_guard<std::mutex> guard(g_claimed_lock);
+    for (size_t i = 0; i < g_claimed.size(); i++)
+    {
+        if (g_claimed[i] == library->handle)
+        {
+            g_claimed.erase(g_claimed.begin() + static_cast<std::ptrdiff_t>(i));
+            return;
+        }
+    }
+}
+
 bool libretro_host_load_core(LibretroHost* host, const char* core_path, const LibretroHostConfig* config)
 {
     if (host->core.library.handle != nullptr)
     {
         host_log(LogLevel::error, "A core is already loaded in this host");
+        host->load_error = LibretroCoreError::already_loaded;
         return false;
     }
+    host->load_error = LibretroCoreError::path_too_long;   // until the paths are in
 
     if (!libretro_host_copy_path(host->core_path, sizeof(host->core_path), core_path, "Core") ||
         !libretro_host_copy_path(host->system_directory, sizeof(host->system_directory), config->system_directory, "System directory") ||
@@ -96,12 +137,26 @@ bool libretro_host_load_core(LibretroHost* host, const char* core_path, const Li
     if (!libretro_options_set_saved(&host->options, config->saved_options, config->saved_option_count))
     {
         host_log(LogLevel::error, "Out of memory keeping %u saved core options", config->saved_option_count);
+        host->load_error = LibretroCoreError::unknown;
         return false;
     }
 
     host_log(LogLevel::info, "Loading core %s", host->core_path);
-    if (!libretro_core_load(&host->core, host->core_path))
+    bool missing_symbol = false;
+    if (!libretro_core_load_why(&host->core, host->core_path, &missing_symbol))
     {
+        host->load_error = missing_symbol ? LibretroCoreError::missing_symbol : LibretroCoreError::cant_load;
+        return false;
+    }
+    // Opening a library that's open already only counts one more user (no
+    // constructor runs again), so this is checked after: the handle is the
+    // library's, however the path was spelled.
+    if (!libretro_host_claim_library(&host->core.library))
+    {
+        host_log(LogLevel::error, "Core %s is already loaded in this app (another host runs it): not loaded twice",
+                 host->core_path);
+        libretro_core_unload(&host->core);
+        host->load_error = LibretroCoreError::already_loaded;
         return false;
     }
 
@@ -112,7 +167,9 @@ bool libretro_host_load_core(LibretroHost* host, const char* core_path, const Li
     {
         libretro_host_leave(host);
         host_log(LogLevel::error, "Core uses libretro API version %u, we support %u", api_version, RETRO_API_VERSION);
+        libretro_host_release_library(&host->core.library);
         libretro_core_unload(&host->core);
+        host->load_error = LibretroCoreError::api_version;
         return false;
     }
 
@@ -133,6 +190,7 @@ bool libretro_host_load_core(LibretroHost* host, const char* core_path, const Li
     host->core.retro_set_input_state(libretro_host_input_state_callback);
 
     libretro_host_leave(host);
+    host->load_error = LibretroCoreError::none;
 
     host_log(LogLevel::info, "Core: %s %s", safe_string(host->system_info.library_name),
              safe_string(host->system_info.library_version));
@@ -419,6 +477,7 @@ void libretro_host_unload_core(LibretroHost* host)
     if (host->core.library.handle != nullptr)
     {
         host_log(host->peeking ? LogLevel::debug : LogLevel::info, "Unloading core %s", host->core_path);
+        libretro_host_release_library(&host->core.library);
         libretro_core_unload(&host->core);
     }
 

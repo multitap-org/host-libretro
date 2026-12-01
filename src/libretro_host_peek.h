@@ -22,7 +22,7 @@ enum class LibretroCoreError
 {
     none,             // usable
     path_too_long,    // the core's path doesn't fit LIBRETRO_PATH_MAX
-    already_loaded,   // the library is loaded in this process (running?): not peeked
+    already_loaded,   // the library is loaded in this process (running?): not peeked, nor loaded a second time
     cant_load,        // the OS couldn't load the library (no such file, not a library, another architecture, a missing dependency)
     missing_symbol,   // the library loaded but a retro_* function is missing
     api_version,      // retro_api_version() isn't RETRO_API_VERSION
