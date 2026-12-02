@@ -5,6 +5,7 @@
 
 #include "libretro_host.h"
 
+#include <cstddef>
 #include <cstdio>
 #include <new>
 
@@ -69,6 +70,19 @@ static void state_mark_unreadable(LibretroHost* host, uint32_t slot)
     }
 }
 
+// The slot holds a state written now: what was unreadable is gone.
+static void state_mark_readable(LibretroHost* host, uint32_t slot)
+{
+    for (size_t i = 0; i < host->unreadable_states.size(); i++)
+    {
+        if (host->unreadable_states[i] == slot)
+        {
+            host->unreadable_states.erase(host->unreadable_states.begin() + static_cast<std::ptrdiff_t>(i));
+            return;
+        }
+    }
+}
+
 bool libretro_host_save_state(LibretroHost* host, uint32_t slot)
 {
     char path[LIBRETRO_PATH_MAX] = {};
@@ -77,15 +91,9 @@ bool libretro_host_save_state(LibretroHost* host, uint32_t slot)
         host_log(LogLevel::error, "Savestate: slot %u has no file (no data directory)", slot);
         return false;
     }
-    // A state we can't read is the player's, whatever it holds: not written
-    // over (save-permission), like the SRAM that couldn't be read.
-    if (libretro_host_state_unreadable(host, slot) || host_fs_access(path) == HostFsAccess::unreadable)
-    {
-        state_mark_unreadable(host, slot);
-        host_log(LogLevel::error, "Savestate: slot %u's file %s is there but unreadable: not saving over it", slot,
-                 path);
-        return false;
-    }
+    // A state that can't be read may be saved over: the player asked for this
+    // slot (Andrés, 2026-12-02). What nobody asked to write (the SRAM) stays
+    // protected: libretro_host_files.cpp.
     size_t size = state_size(host);
     if (size == 0)
     {
@@ -112,7 +120,12 @@ bool libretro_host_save_state(LibretroHost* host, uint32_t slot)
     }
     if (ok)
     {
+        state_mark_readable(host, slot);
         host_log(LogLevel::info, "Savestate: saved slot %u (%zu bytes) to %s", slot, size, path);
+    }
+    else if (host_fs_access(path) == HostFsAccess::unreadable)
+    {
+        state_mark_unreadable(host, slot);   // not even a new file fits there (the folder is closed)
     }
     return ok;
 }
@@ -138,7 +151,7 @@ bool libretro_host_load_state(LibretroHost* host, uint32_t slot)
     if (access == HostFsAccess::unreadable || !host_fs_read_file(path, &data, &size))
     {
         state_mark_unreadable(host, slot);
-        host_log(LogLevel::error, "Savestate: slot %u's file %s is there but unreadable: not loaded, not saved over",
+        host_log(LogLevel::error, "Savestate: slot %u's file %s is there but unreadable: not loaded",
                  slot, path);
         return false;
     }

@@ -1,7 +1,8 @@
 // Checks that a save or savestate the user can't read (save-permission: no
 // permission on the file or on its folder) is not taken for a new game or an
 // empty slot: the game runs, the host says so (libretro_host_save_unreadable,
-// libretro_host_state_unreadable) and never writes over the file this game.
+// libretro_host_state_unreadable) and never writes over the game's save; a
+// savestate slot, which the player saves himself, can be saved over.
 // POSIX only (chmod), and skipped as root (root reads anything).
 //
 // Usage: host_libretro_save_permission_test <test core> <scratch folder>
@@ -109,32 +110,32 @@ int main(int argc, char** argv)
     chmod(srm.c_str(), 0600);
     check(file_is(&srm, kept, sizeof(kept)), "and it was never written over");
 
-    // A savestate without read permission: not loaded, not saved over.
-    uint8_t* state_before = nullptr;
-    size_t state_size = 0;
-    check(host_fs_read_file(state.c_str(), &state_before, &state_size), "slot 1's file read");
+    // A savestate without read permission: not loaded, but the player may save over it.
     check(libretro_host_load_game(host, nullptr), "the game loads again");
     check(!libretro_host_save_unreadable(host), "the save reads again");
     chmod(state.c_str(), 0);
     check(!libretro_host_load_state(host, 1) && libretro_host_state_unreadable(host, 1),
           "an unreadable slot is not loaded and is said unreadable, not empty");
-    check(!libretro_host_save_state(host, 1), "an unreadable slot is not saved over");
-    chmod(state.c_str(), 0600);
-    check(!libretro_host_save_state(host, 1), "nor later in the same game");
-    check(state_before != nullptr && file_is(&state, state_before, state_size), "slot 1's file is unchanged");
+    check(libretro_host_save_state(host, 1) && !libretro_host_state_unreadable(host, 1),
+          "an unreadable slot is saved over, and is unreadable no more");
+    check(libretro_host_load_state(host, 1), "and the new state loads");
+    chmod(state.c_str(), 0);
+    check(libretro_host_save_state(host, 1) && libretro_host_load_state(host, 1),
+          "saved over without a load before it too");
 
     // The states folder closed: a slot there is unreadable, not empty.
     chmod(state_folder.c_str(), 0);
     check(!libretro_host_load_state(host, 3) && libretro_host_state_unreadable(host, 3),
           "a slot in a folder that can't be entered is unreadable, not empty");
+    check(!libretro_host_save_state(host, 3) && libretro_host_state_unreadable(host, 3),
+          "nor can it be saved: it says unreadable");
     chmod(state_folder.c_str(), 0700);
     libretro_host_unload_game(host);
 
     check(libretro_host_load_game(host, nullptr), "the next game");
-    check(!libretro_host_state_unreadable(host, 1) && libretro_host_load_state(host, 1),
-          "a new game forgets: slot 1 reads and loads");
+    check(!libretro_host_state_unreadable(host, 3) && libretro_host_load_state(host, 1),
+          "a new game forgets slot 3, and slot 1 loads");
     libretro_host_unload_game(host);
-    delete[] state_before;
 
     libretro_host_unload_core(host);
     delete host;
