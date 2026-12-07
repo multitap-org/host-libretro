@@ -10,6 +10,7 @@
 
 #include "host_log.h"
 #include "libretro_host_internal.h"
+#include "libretro_link_session.h"
 
 // A rewind / replay log hears what the frontend did to the core (libretro_host_set_event_listener).
 void libretro_host_tell_event(LibretroHost* host, LibretroHostEvent event, const uint8_t* data, uint32_t size)
@@ -35,6 +36,10 @@ void libretro_host_reset(LibretroHost* host)
     libretro_host_enter(host);
     host->core.retro_reset();
     libretro_host_leave(host);
+    if (host->link != nullptr)
+    {
+        libretro_link_session_renumbered(host->link, host->link_console);
+    }
     host_log(LogLevel::info, "Reset");
     libretro_host_tell_event(host, LibretroHostEvent::reset, nullptr, 0);
 }

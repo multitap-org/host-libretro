@@ -41,6 +41,13 @@ void libretro_host_leave(LibretroHost* host)
     g_current_host = nullptr;
 }
 
+// The host whose core this thread is inside (nullptr outside): for the link
+// interface's functions (libretro_link_session.cpp), which carry no context.
+LibretroHost* libretro_host_current()
+{
+    return g_current_host;
+}
+
 // ---------------------------------------------------------------------------
 // Callbacks given to the core
 // ---------------------------------------------------------------------------

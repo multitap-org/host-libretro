@@ -150,9 +150,18 @@ struct LibretroSpecialContent
     size_t   size = 0;
 };
 
+struct LibretroLinkSession;   // libretro_link_session.h
+
 struct LibretroHost
 {
     LibretroCore core = {};
+
+    // The link session this host's core is a console of (libretro_link_session.h;
+    // not owned, nullptr = none: GET_LINK_INTERFACE answers false) and its
+    // console number there. Set by the frontend before the core loads; kept
+    // across loads.
+    LibretroLinkSession* link = nullptr;
+    uint32_t             link_console = 0;
     // Why the last libretro_host_load_core failed (none after a load that
     // worked): libretro_core_error_key gives the key an app shows.
     LibretroCoreError load_error = LibretroCoreError::none;

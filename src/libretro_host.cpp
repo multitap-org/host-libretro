@@ -13,6 +13,7 @@
 #include "host_fs.h"
 #include "host_log.h"
 #include "libretro_host_internal.h"
+#include "libretro_link_session.h"
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -435,6 +436,12 @@ void libretro_host_unload_game(LibretroHost* host)
 
         libretro_host_enter(host);
         host->core.retro_unload_game();
+        // Its link ports leave the bus (the interface says the frontend
+        // detaches what is still attached when retro_unload_game returns).
+        if (host->link != nullptr)
+        {
+            libretro_link_session_console_gone(host->link, host->link_console);
+        }
         libretro_host_leave(host);
         host->game_loaded = false;
         host_log(LogLevel::info, "Content unloaded");
@@ -567,9 +574,19 @@ bool libretro_host_run_frame(LibretroHost* host)
     // host->audio holds only this frame's audio; the frontend consumed the last one.
     libretro_audio_clear(&host->audio);
 
+    // A linked console runs in lockstep with its peer (libretro_link_session.h):
+    // a follower told to stop runs nothing.
+    if (host->link != nullptr && !libretro_link_session_frame_begin(host->link, host->link_console))
+    {
+        return false;
+    }
     libretro_host_enter(host);
     host->core.retro_run();
     libretro_host_leave(host);
+    if (host->link != nullptr)
+    {
+        libretro_link_session_frame_end(host->link, host->link_console);
+    }
 
     host->stats.frames_run++;
     return true;

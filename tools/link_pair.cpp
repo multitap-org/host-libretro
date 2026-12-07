@@ -1,0 +1,188 @@
+// Development tool (link-poc): two consoles of one core and game joined by
+// the link cable, headless. The leader runs on this thread, the follower on
+// a std::thread of its own, both through LibretroHost and the link session
+// (libretro_link_session.h), as piccolo's TOOLS > SECOND CONSOLE runs them.
+// The follower loads a real copy of the core file (two dlopens of one file
+// would share the core's globals).
+//
+// Usage: libretro_link_pair <core> <content> [frames] [--leader-start | --follower-start]
+//   --follower-start (default): the follower's START is held all along,
+//   --leader-start: the leader's (with cores/smoke/gb_link.asm, the console
+//   holding START clocks the transfers).
+// Prints each console's first bytes of work RAM (RETRO_MEMORY_SYSTEM_RAM) at
+// the end, and the link session's counters. Exit code 0 = both ran.
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <thread>
+
+#include "host_fs.h"
+#include "host_log.h"
+#include "libretro_host.h"
+#include "libretro_link_session.h"
+
+constexpr uint32_t DEFAULT_FRAMES = 600;
+constexpr uint32_t RAM_SHOWN = 4;
+
+struct Follower
+{
+    LibretroLinkSession* session = nullptr;
+    LibretroHost* host = nullptr;
+    const char* core = nullptr;
+    const char* content = nullptr;
+    uint32_t console = 0;
+    bool start_held = false;
+    bool loaded = false;
+    uint32_t frames = 0;
+    uint8_t ram[RAM_SHOWN] = {};   // its work RAM's first bytes, kept before its game unloads
+};
+
+static void follower_run(Follower* follower)
+{
+    LibretroHostConfig config = {};
+    if (!libretro_host_load_core(follower->host, follower->core, &config) ||
+        !libretro_host_load_game(follower->host, follower->content))
+    {
+        std::printf("FAIL the follower could not load %s\n", follower->core);
+        libretro_host_unload_core(follower->host);
+        return;
+    }
+    follower->loaded = true;
+    libretro_link_session_join(follower->session, follower->console);
+    LibretroInputState input = {};
+    if (follower->start_held)
+    {
+        input.joypad_buttons[0] = static_cast<uint16_t>(1u << RETRO_DEVICE_ID_JOYPAD_START);
+    }
+    for (;;)
+    {
+        libretro_host_set_input(follower->host, &input);
+        if (!libretro_host_run_frame(follower->host))
+        {
+            break;
+        }
+        follower->frames++;
+    }
+    const uint8_t* data = nullptr;
+    size_t size = 0;
+    if (libretro_host_memory(follower->host, RETRO_MEMORY_SYSTEM_RAM, &data, &size) && size >= RAM_SHOWN)
+    {
+        std::memcpy(follower->ram, data, RAM_SHOWN);
+    }
+    libretro_host_unload_game(follower->host);
+    libretro_link_session_leave(follower->session, follower->console);
+}
+
+static void print_ram(const char* who, const uint8_t* data)
+{
+    std::printf("%s: RAM", who);
+    for (uint32_t i = 0; i < RAM_SHOWN; i++)
+    {
+        std::printf(" %02X", data[i]);
+    }
+    std::printf("\n");
+}
+
+int main(int argc, char** argv)
+{
+    if (argc < 3)
+    {
+        std::printf("usage: libretro_link_pair <core> <content> [frames] [--leader-start | --follower-start]\n");
+        return 2;
+    }
+    const char* core = argv[1];
+    const char* content = argv[2];
+    uint32_t frames = DEFAULT_FRAMES;
+    bool leader_start = false;
+    for (int i = 3; i < argc; i++)
+    {
+        if (std::strcmp(argv[i], "--leader-start") == 0)
+        {
+            leader_start = true;
+        }
+        else if (std::strcmp(argv[i], "--follower-start") == 0)
+        {
+            leader_start = false;
+        }
+        else
+        {
+            frames = static_cast<uint32_t>(std::strtoul(argv[i], nullptr, 10));
+        }
+    }
+    host_log_set_min_level(LogLevel::warning);
+
+    // The copy: same folder, so the core finds what it might look for next to itself.
+    std::string copy = std::string(core) + ".link-pair-copy";
+    if (!host_fs_copy(core, copy.c_str()))
+    {
+        std::printf("FAIL could not copy %s\n", core);
+        return 1;
+    }
+
+    static LibretroLinkSession session;
+    static LibretroHost leader;
+    static LibretroHost follower_host;
+    if (!libretro_link_session_create(&session))
+    {
+        return 1;
+    }
+    leader.link = &session;
+    leader.link_console = 0;
+    LibretroHostConfig config = {};
+    if (!libretro_host_load_core(&leader, core, &config) || !libretro_host_load_game(&leader, content))
+    {
+        std::printf("FAIL the leader could not load %s\n", core);
+        return 1;
+    }
+
+    Follower follower;
+    follower.session = &session;
+    follower.host = &follower_host;
+    follower.core = copy.c_str();
+    follower.content = content;
+    follower.console = libretro_link_session_new_follower(&session);
+    follower.start_held = !leader_start;
+    follower_host.link = &session;
+    follower_host.link_console = follower.console;
+    std::thread thread(follower_run, &follower);
+
+    LibretroInputState input = {};
+    if (leader_start)
+    {
+        input.joypad_buttons[0] = static_cast<uint16_t>(1u << RETRO_DEVICE_ID_JOYPAD_START);
+    }
+    for (uint32_t i = 0; i < frames; i++)
+    {
+        libretro_host_set_input(&leader, &input);
+        libretro_host_run_frame(&leader);
+    }
+    libretro_link_session_stop_follower(&session);
+    thread.join();
+
+    std::printf("libraries: leader %p, follower %p (%s)\n", leader.core.library.handle, follower_host.core.library.handle,
+                leader.core.library.handle != follower_host.core.library.handle ? "different" : "THE SAME");
+    std::printf("frames: leader %u, follower %u; link: %llu advances, %llu waited, %llu sends, %llu steps\n", frames,
+                follower.frames, static_cast<unsigned long long>(session.stats.advances),
+                static_cast<unsigned long long>(session.stats.waits), static_cast<unsigned long long>(session.stats.sends),
+                static_cast<unsigned long long>(session.stats.steps));
+    const uint8_t* data = nullptr;
+    size_t size = 0;
+    if (libretro_host_memory(&leader, RETRO_MEMORY_SYSTEM_RAM, &data, &size) && size >= RAM_SHOWN)
+    {
+        print_ram("leader  ", data);
+    }
+    if (follower.loaded)
+    {
+        print_ram("follower", follower.ram);
+    }
+
+    libretro_host_unload_core(&follower_host);
+    libretro_host_unload_game(&leader);
+    libretro_host_unload_core(&leader);
+    libretro_link_session_destroy(&session);
+    host_fs_remove_file(copy.c_str());
+    return follower.loaded ? 0 : 1;
+}

@@ -108,3 +108,14 @@ add_test(NAME host_libretro_input COMMAND host_libretro_input_test $<TARGET_FILE
 set_tests_properties(host_libretro_input PROPERTIES
     PASS_REGULAR_EXPRESSION "input: all checks passed"
     FAIL_REGULAR_EXPRESSION "${TEST_CORE_ERRORS}")
+
+# Two consoles on two threads over the link session's bus (fake cores in the test).
+add_executable(host_libretro_link_session_test tests/link_session_test.cpp)
+target_link_libraries(host_libretro_link_session_test PRIVATE host_libretro)
+target_include_directories(host_libretro_link_session_test PRIVATE src)
+multitap_set_project_flags(host_libretro_link_session_test)
+add_test(NAME host_libretro_link_session COMMAND host_libretro_link_session_test)
+set_tests_properties(host_libretro_link_session PROPERTIES
+    PASS_REGULAR_EXPRESSION "link session: all checks passed"
+    FAIL_REGULAR_EXPRESSION "FAIL"
+    TIMEOUT 60)

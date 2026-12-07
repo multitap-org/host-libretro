@@ -12,6 +12,7 @@
 #include "host_fs.h"
 #include "host_log.h"
 #include "libretro_host_internal.h"
+#include "libretro_link_session.h"
 
 // ---------------------------------------------------------------------------
 // Savestate files
@@ -161,6 +162,10 @@ bool libretro_host_load_state(LibretroHost* host, uint32_t slot)
     bool ok = host->core.retro_unserialize(data, size);
     libretro_host_leave(host);
     delete[] data;
+    if (ok && host->link != nullptr)
+    {
+        libretro_link_session_renumbered(host->link, host->link_console);
+    }
 
     if (ok)
     {
@@ -222,6 +227,10 @@ bool libretro_host_unserialize(LibretroHost* host, const uint8_t* state, size_t 
     libretro_host_enter(host);
     bool ok = host->core.retro_unserialize(state, size);
     libretro_host_leave(host);
+    if (ok && host->link != nullptr)
+    {
+        libretro_link_session_renumbered(host->link, host->link_console);
+    }
     return ok;
 }
 

@@ -8,6 +8,7 @@
 #include "host_log.h"
 #include "libretro.h"
 #include "libretro_host_internal.h"
+#include "libretro_link_session.h"
 
 // ---------------------------------------------------------------------------
 // Core log interface (RETRO_ENVIRONMENT_GET_LOG_INTERFACE)
@@ -659,6 +660,30 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
             return EnvironmentResult::handled;
         }
 
+        // --- Link (experimental, RetroArch pull request #20167) ---------------
+
+        case RETRO_ENVIRONMENT_GET_LINK_INTERFACE:
+        {
+            // Only a host in a link session answers (libretro_link_session.h);
+            // false is "nothing plugged in" to the core.
+            if (host->link == nullptr)
+            {
+                std::snprintf(note, note_size, "no link session");
+                return EnvironmentResult::not_supported;
+            }
+            if (data == nullptr)
+            {
+                return null_data(note, note_size);
+            }
+            if (!libretro_link_session_environment(host->link, host->link_console, static_cast<retro_link_interface*>(data)))
+            {
+                std::snprintf(note, note_size, "refused (version 0, or no bus)");
+                return EnvironmentResult::rejected;
+            }
+            std::snprintf(note, note_size, "console %u", host->link_console);
+            return EnvironmentResult::handled;
+        }
+
         // --- Multitap's own (libretro_extensions.h) ---------------------------
 
         case RETRO_ENVIRONMENT_EXT_SET_RUN_AHEAD:
@@ -714,6 +739,10 @@ static const char* command_name(uint32_t command)
     if (command == RETRO_ENVIRONMENT_EXT_SET_TEXT_INPUT)
     {
         return "EXT_SET_TEXT_INPUT";
+    }
+    if (command == RETRO_ENVIRONMENT_GET_LINK_INTERFACE)
+    {
+        return "GET_LINK_INTERFACE";
     }
     return libretro_environment_command_name(command);
 }
