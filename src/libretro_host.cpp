@@ -493,7 +493,14 @@ void libretro_host_unload_core(LibretroHost* host)
     libretro_options_free(&host->options);
 
     // Back to a clean state so the same LibretroHost can load another core.
+    // The link wiring is the frontend's (libretro_link_session.h), not the
+    // core's: it stays, or a game loaded after it was set runs unlinked and
+    // its follower waits for the leader's first frame forever.
+    LibretroLinkSession* link = host->link;
+    uint32_t             link_console = host->link_console;
     *host = LibretroHost{};
+    host->link = link;
+    host->link_console = link_console;
 }
 
 // ---------------------------------------------------------------------------
