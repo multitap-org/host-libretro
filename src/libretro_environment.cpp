@@ -686,6 +686,28 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
 
         // --- Multitap's own (libretro_extensions.h) ---------------------------
 
+        case RETRO_ENVIRONMENT_EXT_GET_DIRECT_LINK:
+        {
+            // Only a host in a link session, and only with fibers
+            // (libretro_link_session.h); false leaves the core on env 109.
+            if (host->link == nullptr)
+            {
+                std::snprintf(note, note_size, "no link session");
+                return EnvironmentResult::not_supported;
+            }
+            if (data == nullptr)
+            {
+                return null_data(note, note_size);
+            }
+            if (!libretro_link_session_direct(host->link, host->link_console, static_cast<retro_ext_direct_link*>(data)))
+            {
+                std::snprintf(note, note_size, "no fibers in this build");
+                return EnvironmentResult::not_supported;
+            }
+            std::snprintf(note, note_size, "console %u", host->link_console);
+            return EnvironmentResult::handled;
+        }
+
         case RETRO_ENVIRONMENT_EXT_SET_RUN_AHEAD:
         {
             if (data == nullptr)
@@ -735,6 +757,10 @@ static const char* command_name(uint32_t command)
     if (command == RETRO_ENVIRONMENT_EXT_GET_RUN_AHEAD)
     {
         return "EXT_GET_RUN_AHEAD";
+    }
+    if (command == RETRO_ENVIRONMENT_EXT_GET_DIRECT_LINK)
+    {
+        return "EXT_GET_DIRECT_LINK";
     }
     if (command == RETRO_ENVIRONMENT_EXT_SET_TEXT_INPUT)
     {

@@ -13,6 +13,7 @@
 // Prints each console's first bytes of work RAM (RETRO_MEMORY_SYSTEM_RAM) at
 // the end, and the link session's counters. Exit code 0 = both ran.
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -154,6 +155,11 @@ int main(int argc, char** argv)
     follower.start_held = !leader_start;
     follower_host.link = &session;
     follower_host.link_console = follower.console;
+    // A core on the direct link runs its follower on a fiber, as piccolo does.
+    if (libretro_link_session_follower_run(&session) == LibretroLinkRun::fiber)
+    {
+        run = LibretroLinkRun::fiber;
+    }
     if (!libretro_link_session_start_follower(&session, run, follower_run, &follower))
     {
         std::printf("FAIL the follower could not start\n");
@@ -165,12 +171,17 @@ int main(int argc, char** argv)
     {
         input.joypad_buttons[0] = static_cast<uint16_t>(1u << RETRO_DEVICE_ID_JOYPAD_START);
     }
+    std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
     for (uint32_t i = 0; i < frames; i++)
     {
         libretro_host_set_input(&leader, &input);
         libretro_host_run_frame(&leader);
     }
+    double elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     libretro_link_session_finish_follower(&session);
+    std::printf("run: %s, %.3f ms a frame (with the follower's start)\n",
+                run == LibretroLinkRun::fiber ? (session.direct_wanted ? "fiber, direct link" : "fiber") : "thread",
+                frames > 0 ? elapsed_ms / frames : 0.0);
 
     std::printf("libraries: leader %p, follower %p (%s)\n", leader.core.library.handle, follower_host.core.library.handle,
                 leader.core.library.handle != follower_host.core.library.handle ? "different" : "THE SAME");

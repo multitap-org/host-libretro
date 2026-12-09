@@ -127,7 +127,124 @@ static bool fiber_wants_turn(const LibretroLinkSession* session)
            session->follower == 0;
 }
 
+// ---------------------------------------------------------------------------
+// The direct link (EXT_GET_DIRECT_LINK): one thread, so no lock; join and
+// leave change `follower` on this same thread.
+
+// The other console of a direct pair, or nullptr while there is none (no
+// follower joined, not on a fiber, or one of the two cores on the bus).
+static LibretroLinkDirect* direct_other(LibretroLinkDirect* self)
+{
+    LibretroLinkSession* session = self->session;
+    uint32_t follower = session->follower;
+    if (session->run != LibretroLinkRun::fiber || follower == 0 || !session->consoles[follower].joined)
+    {
+        return nullptr;
+    }
+    uint32_t other = self->console == 0 ? follower : 0;
+    if (self->console != 0 && self->console != follower)
+    {
+        return nullptr;
+    }
+    LibretroLinkDirect* direct = &session->direct[other];
+    return self->asked && direct->asked ? direct : nullptr;
+}
+
+// A console about to wait at a frame edge (wait_for_change): the other may
+// run up to where this one stands, whatever it was last told.
+static void direct_park(LibretroLinkSession* session)
+{
+    uint32_t console = co_active() == session->leader_fiber ? 0 : session->follower;
+    LibretroLinkDirect* other = direct_other(&session->direct[console]);
+    if (other != nullptr && other->allow < session->direct[console].now)
+    {
+        other->allow = session->direct[console].now;
+    }
+}
+
+static uint64_t direct_yield(void* link, uint64_t now, uint64_t peer_until)
+{
+    LibretroLinkDirect* self = static_cast<LibretroLinkDirect*>(link);
+    LibretroLinkDirect* other = direct_other(self);
+    self->now = now;
+    if (other == nullptr)
+    {
+        return UINT64_MAX;
+    }
+    if (other->now >= peer_until)
+    {
+        return self->allow;
+    }
+    other->allow = peer_until;
+    self->bound = peer_until > now ? peer_until - now : 0;
+    fiber_switch(self->session);
+    return self->allow;
+}
+
+static void direct_send(void* link, const void* data, size_t len)
+{
+    LibretroLinkDirect* other = direct_other(static_cast<LibretroLinkDirect*>(link));
+    if (other == nullptr || data == nullptr || len == 0)
+    {
+        return;
+    }
+    const uint8_t* bytes = static_cast<const uint8_t*>(data);
+    other->inbox.emplace_back(bytes, bytes + len);
+}
+
+static size_t direct_recv(void* link, void* data, size_t cap)
+{
+    LibretroLinkDirect* self = static_cast<LibretroLinkDirect*>(link);
+    if (self->inbox.empty())
+    {
+        return 0;
+    }
+    std::vector<uint8_t> message = std::move(self->inbox.front());
+    self->inbox.pop_front();
+    if (message.size() > cap || data == nullptr)
+    {
+        return 0;
+    }
+    std::memcpy(data, message.data(), message.size());
+    return message.size();
+}
+
+static bool direct_peer(void* link)
+{
+    return direct_other(static_cast<LibretroLinkDirect*>(link)) != nullptr;
+}
+
+static uint64_t direct_frame(void* link)
+{
+    return static_cast<LibretroLinkDirect*>(link)->frame;
+}
+
+// A console's direct state, afresh (a join or a leave).
+static void direct_reset(LibretroLinkDirect* direct)
+{
+    direct->now = 0;
+    direct->allow = 0;
+    direct->bound = 0;
+    direct->inbox.clear();
+}
+
 #endif
+
+// A follower joins or leaves the direct link: both ends start afresh (its
+// ticks begin at its first frame; nothing in flight carries over). The
+// leader keeps where it stands.
+static void direct_fresh_pair(LibretroLinkSession* session, uint32_t follower)
+{
+#if HOST_LIBRETRO_FIBERS
+    uint64_t leader_now = session->direct[0].now;
+    direct_reset(&session->direct[0]);
+    session->direct[0].now = leader_now;
+    direct_reset(&session->direct[follower]);
+#else
+    (void)session;
+    (void)follower;
+#endif
+}
 
 // ---------------------------------------------------------------------------
 // Helpers (under the session's lock)
@@ -152,6 +269,7 @@ static void wait_for_change(LibretroLinkSession* session, std::unique_lock<std::
     if (session->run == LibretroLinkRun::fiber)
     {
         guard->unlock();
+        direct_park(session);
         fiber_switch(session);
         guard->lock();
         return;
@@ -453,6 +571,13 @@ bool libretro_link_session_create(LibretroLinkSession* session)
         session->consoles[i] = LibretroLinkConsole{};
     }
     session->stats = LibretroLinkStats{};
+    session->direct_wanted = false;
+    for (uint32_t i = 0; i < LIBRETRO_LINK_CONSOLES; i++)
+    {
+        session->direct[i] = LibretroLinkDirect{};
+        session->direct[i].session = session;
+        session->direct[i].console = i;
+    }
     return true;
 }
 
@@ -529,6 +654,9 @@ bool libretro_link_session_frame_begin(LibretroLinkSession* session, uint32_t co
     {
         link_bus_frame_start(session->bus, console);
     }
+    // The direct link's frame: the leader's count, which the follower's
+    // frame pairs with.
+    session->direct[console].frame = console == 0 ? self->frames_started : self->first_frame;
     self->in_frame = true;
     self->frames_started++;
     tell_change(session);
@@ -623,6 +751,12 @@ void libretro_link_session_console_gone(LibretroLinkSession* session, uint32_t c
     {
         self->ports[i] = LibretroLinkPortSeen{};
     }
+    // The next core decides afresh whether it takes the direct link.
+    session->direct[console].asked = false;
+    if (console == 0)
+    {
+        session->direct_wanted = false;
+    }
     tell_change(session);
 }
 
@@ -660,6 +794,7 @@ void libretro_link_session_join(LibretroLinkSession* session, uint32_t console)
     self->first_frame = session->consoles[0].frames_started;
     self->joined = true;
     session->follower = console;
+    direct_fresh_pair(session, console);
     cable_matching(session);
     host_log(LogLevel::info, "Link: console %u joined at the leader's frame %llu", console,
              static_cast<unsigned long long>(self->first_frame));
@@ -686,6 +821,8 @@ void libretro_link_session_leave(LibretroLinkSession* session, uint32_t console)
     self->joined = false;
     self->interface_given = false;
     self->in_frame = false;
+    direct_fresh_pair(session, console);
+    session->direct[console].asked = false;
     tell_change(session);
 }
 
@@ -752,4 +889,39 @@ void libretro_link_session_finish_follower(LibretroLinkSession* session)
 #endif
     session->follower_thread.join();
     session->follower_running = false;
+}
+
+bool libretro_link_session_direct(LibretroLinkSession* session, uint32_t console, retro_ext_direct_link* link)
+{
+#if HOST_LIBRETRO_FIBERS
+    if (link == nullptr || console >= LIBRETRO_LINK_CONSOLES)
+    {
+        return false;
+    }
+    LibretroLinkDirect* direct = &session->direct[console];
+    direct->asked = true;
+    if (console == 0)
+    {
+        session->direct_wanted = true;
+    }
+    link->link = direct;
+    link->yield = direct_yield;
+    link->send = direct_send;
+    link->recv = direct_recv;
+    link->peer = direct_peer;
+    link->frame = direct_frame;
+    host_log(LogLevel::info, "Link: console %u takes the direct link (%s)", console,
+             link->protocol != nullptr ? link->protocol : "no protocol");
+    return true;
+#else
+    (void)session;
+    (void)console;
+    (void)link;
+    return false;
+#endif
+}
+
+LibretroLinkRun libretro_link_session_follower_run(const LibretroLinkSession* session)
+{
+    return session->direct_wanted ? LibretroLinkRun::fiber : LibretroLinkRun::thread;
 }

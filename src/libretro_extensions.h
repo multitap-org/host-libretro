@@ -46,7 +46,24 @@
  * A new request replaces the one before (a TEXT request that is replaced or
  * turned OFF gets no `done`). The frontend copies the strings during the call.
  * Asking for OFF changes nothing, so a core can ask it at init to know whether
- * the frontend has the extension at all (Test libretro does). */
+ * the frontend has the extension at all (Test libretro does).
+ *
+ * Direct link (EXPERIMENT, feature-link-cable-direct, Andrés 2026-12-08): two
+ * consoles of one core in one process joined without the link bus. The
+ * frontend runs both on one OS thread, each on a cothread of its own, and a
+ * console hands the turn to the other with `yield`: a message sent is in the
+ * peer's queue at once, and a console that starts a transfer can have the
+ * peer run up to that very tick first. A frontend that answers false (another
+ * frontend, or piccolo where it has no cothreads: the browser) leaves the core
+ * on the link interface (env 109) as before.
+ *
+ *   at load:  struct retro_ext_direct_link link = { "gb-sio" };
+ *             direct = environ_cb(RETRO_ENVIRONMENT_EXT_GET_DIRECT_LINK, &link);
+ *   retro_run: the frame covers ticks [frame(link) * span, + span), in the
+ *             clock the protocol names; run to its end, yielding as you go,
+ *             and yield(end, end) before returning, so the peer reaches the
+ *             edge too. Ticks are the session's: both consoles count from the
+ *             same frame. */
 
 #include "libretro.h"
 
@@ -63,7 +80,11 @@ enum
 
     /* const struct retro_ext_text_input *: the keyboard the core wants now
      * (mode OFF = none). Returns true when the frontend takes the request. */
-    RETRO_ENVIRONMENT_EXT_SET_TEXT_INPUT = RETRO_ENVIRONMENT_PRIVATE | 0x4D03
+    RETRO_ENVIRONMENT_EXT_SET_TEXT_INPUT = RETRO_ENVIRONMENT_PRIVATE | 0x4D03,
+
+    /* struct retro_ext_direct_link *: the core fills `protocol`, the frontend
+     * the rest. Returns true when the frontend joins this console directly. */
+    RETRO_ENVIRONMENT_EXT_GET_DIRECT_LINK = RETRO_ENVIRONMENT_PRIVATE | 0x4D04
 };
 
 enum retro_ext_text_input_mode
@@ -92,6 +113,29 @@ struct retro_ext_text_input
     const char *initial;               /* TEXT: the text to start from; may be NULL */
     unsigned max_length;               /* TEXT: most characters (not bytes); 0 = the frontend's limit */
     retro_ext_text_input_done_t done;  /* TEXT: required; KEYS / OFF: ignored */
+};
+
+
+/* The direct link (RETRO_ENVIRONMENT_EXT_GET_DIRECT_LINK). Every function is
+ * called from inside retro_run, on the console's own cothread. */
+struct retro_ext_direct_link
+{
+    const char *protocol;   /* the core's: "gb-sio" (both consoles run the same core) */
+    void *link;             /* the frontend's handle, passed back to every call */
+    /* This console stands at `now`; the peer may run until `peer_until`.
+     * Returns how far this console may run, once the peer hands the turn
+     * back (at once, with the last answer, if the peer already stands at
+     * peer_until or beyond). UINT64_MAX while there is no peer. */
+    uint64_t (*yield)(void *link, uint64_t now, uint64_t peer_until);
+    /* A message for the peer, in its queue at once (copied). */
+    void (*send)(void *link, const void *data, size_t len);
+    /* The next message from the peer into data: its length, or 0 if there is
+     * none (a message longer than cap is dropped and counts as none). */
+    size_t (*recv)(void *link, void *data, size_t cap);
+    /* A peer is plugged in. */
+    bool (*peer)(void *link);
+    /* The session's number of the frame this retro_run covers. */
+    uint64_t (*frame)(void *link);
 };
 
 #endif

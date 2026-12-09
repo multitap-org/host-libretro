@@ -39,6 +39,16 @@
 //     about 1100 times a frame, each after about a microsecond of emulation,
 //     and two threads spend most of that frame handing the lock over.
 //
+// The direct link (RETRO_ENVIRONMENT_EXT_GET_DIRECT_LINK, libretro_extensions.h;
+// EXPERIMENT, feature-link-cable-direct): a core that asks for it at load is
+// joined without the bus. Only with fibers: the leader's core asking makes
+// the follower start on a fiber (libretro_link_session_follower_run), and the
+// consoles take turns on the leader's thread. Each tells the session where it
+// stands at every yield; the session switches to the other only when it is
+// behind what it was allowed, and a console that waits at a frame edge lets
+// the other run up to its own bound past that edge. Messages go straight
+// into the other's queue. Neither the bus nor its frame calls are used.
+//
 // libretro callbacks carry no context: the interface's functions find their
 // host through the host's thread_local current instance (libretro_host_callbacks.cpp);
 // a fiber switch carries it over.
@@ -46,11 +56,15 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 #include "libretro.h"
 #include <libretro_link.h>
+
+#include "libretro_extensions.h"
 
 struct link_bus;
 
@@ -79,6 +93,21 @@ struct LibretroLinkConsole
     uint64_t frames_done = 0;           // frames finished
     uint64_t first_frame = 0;           // a follower: the leader frame it runs first
     LibretroLinkPortSeen ports[LIBRETRO_LINK_PORTS_MAX] = {};
+};
+
+struct LibretroLinkSession;
+
+// A console on the direct link: the handle its core gets (retro_ext_direct_link::link).
+struct LibretroLinkDirect
+{
+    LibretroLinkSession* session = nullptr;
+    uint32_t console = 0;
+    bool     asked = false;     // its core took the direct link at load
+    uint64_t now = 0;           // where it stood at its last yield (session ticks)
+    uint64_t allow = 0;         // how far it may run, as the other last said
+    uint64_t bound = 0;         // how far past itself it last let the other run
+    uint64_t frame = 0;         // the session's frame its retro_run covers
+    std::deque<std::vector<uint8_t>> inbox;   // from the other console
 };
 
 // How the follower runs (see the top of this file).
@@ -122,9 +151,15 @@ struct LibretroLinkSession
     void* leader_fiber = nullptr;       // run == fiber: libco's cothread_t of the leader's thread
     void* follower_fiber = nullptr;     // the follower's cothread
     bool follower_done = false;         // its entry returned (the fiber waits to be deleted)
+
+    // The direct link (see the top of this file). direct_wanted: the
+    // leader's core took it, so followers start on a fiber.
+    LibretroLinkDirect direct[LIBRETRO_LINK_CONSOLES] = {};
+    bool direct_wanted = false;
 };
 
 // The bus (two consoles). False if out of memory (logged).
+// (Also readies the direct link's handles.)
 bool libretro_link_session_create(LibretroLinkSession* session);
 // Releases the bus (every advance returns) and frees it. Both hosts must have
 // unloaded their games (their threads joined) first.
@@ -140,6 +175,14 @@ bool libretro_link_session_environment(LibretroLinkSession* session, uint32_t co
 // leader waits for the follower to finish the same frame, then ends the step.
 bool libretro_link_session_frame_begin(LibretroLinkSession* session, uint32_t console);
 void libretro_link_session_frame_end(LibretroLinkSession* session, uint32_t console);
+
+// What EXT_GET_DIRECT_LINK answers to the core of `console`: false where
+// there are no fibers (the core stays on the link interface).
+bool libretro_link_session_direct(LibretroLinkSession* session, uint32_t console, retro_ext_direct_link* link);
+
+// How a follower should run: on a fiber when the leader's core took the
+// direct link, else on a thread.
+LibretroLinkRun libretro_link_session_follower_run(const LibretroLinkSession* session);
 
 // After the console's retro_unserialize or retro_reset (at a frame edge):
 // its ticks may have jumped, and the bus pairs them with the timeline again.
