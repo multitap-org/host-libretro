@@ -554,6 +554,11 @@ static uint64_t RETRO_CALLCONV link_advance(retro_link_port_t* handle, uint64_t 
 // Session
 // ---------------------------------------------------------------------------
 
+bool libretro_link_session_has_follower(const LibretroLinkSession* session)
+{
+    return session->follower_running;
+}
+
 bool libretro_link_session_create(LibretroLinkSession* session)
 {
     session->bus = link_bus_new(LIBRETRO_LINK_CONSOLES);

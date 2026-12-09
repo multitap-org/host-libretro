@@ -224,6 +224,11 @@ bool libretro_host_unserialize(LibretroHost* host, const uint8_t* state, size_t 
     {
         return false;
     }
+    if (libretro_host_linked(host))
+    {
+        host_log(LogLevel::warning, "Savestate: not loaded, the console is linked (its peer would be left behind)");
+        return false;
+    }
     libretro_host_enter(host);
     bool ok = host->core.retro_unserialize(state, size);
     libretro_host_leave(host);

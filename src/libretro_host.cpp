@@ -566,8 +566,17 @@ void libretro_host_set_run_ahead(LibretroHost* host, unsigned frames)
     host->run_ahead_frames = frames;
 }
 
+bool libretro_host_linked(const LibretroHost* host)
+{
+    return host->link != nullptr && libretro_link_session_has_follower(host->link);
+}
+
 unsigned libretro_host_run_ahead_applied(const LibretroHost* host)
 {
+    if (libretro_host_linked(host))
+    {
+        return 0;
+    }
     return host->run_ahead_frames < host->core_run_ahead_max ? host->run_ahead_frames : host->core_run_ahead_max;
 }
 

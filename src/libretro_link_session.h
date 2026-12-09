@@ -191,6 +191,10 @@ void libretro_link_session_renumbered(LibretroLinkSession* session, uint32_t con
 // After the console's retro_unload_game: its ports leave the bus.
 void libretro_link_session_console_gone(LibretroLinkSession* session, uint32_t console);
 
+// A follower is running (started and not yet finished): the consoles are
+// linked. From the leader's thread.
+bool libretro_link_session_has_follower(const LibretroLinkSession* session);
+
 // A console for a new follower (set host->link_console to it before its core
 // loads); 0 when the session has none left.
 uint32_t libretro_link_session_new_follower(LibretroLinkSession* session);

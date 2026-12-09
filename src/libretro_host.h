@@ -326,8 +326,14 @@ void libretro_host_set_savestate_context(LibretroHost* host, retro_savestate_con
 // core never gets more than it said it does.
 void libretro_host_set_run_ahead(LibretroHost* host, unsigned frames);
 
-// What's applied now: 0 if the core has no run-ahead of its own.
+// What's applied now: 0 if the core has no run-ahead of its own, or while
+// the console is linked.
 unsigned libretro_host_run_ahead_applied(const LibretroHost* host);
+
+// The console is linked to another that is running (its session has a
+// follower). Then it loads no state and runs no run-ahead: a console that
+// jumps in time alone leaves its peer behind (the link desyncs).
+bool libretro_host_linked(const LibretroHost* host);
 
 // One of the core's memory areas (RETRO_MEMORY_SYSTEM_RAM...), or false.
 bool libretro_host_memory(LibretroHost* host, unsigned id, const uint8_t** data, size_t* size);
@@ -390,7 +396,7 @@ bool libretro_host_serialize(LibretroHost* host, std::vector<uint8_t>* state);
 // least libretro_host_state_size(). No allocation.
 bool libretro_host_serialize_to(LibretroHost* host, uint8_t* data, size_t size);
 
-bool libretro_host_unserialize(LibretroHost* host, const uint8_t* state, size_t size);
+bool libretro_host_unserialize(LibretroHost* host, const uint8_t* state, size_t size);   // false while linked
 
 // A savestate the frontend kept in memory loaded as the player's own load
 // (UNDO LOAD STATE): like libretro_host_load_state, the listener hears
