@@ -1,11 +1,12 @@
 // Development tool (link-poc): two consoles of one core and game joined by
 // the link cable, headless. The leader runs on this thread, the follower on
-// a std::thread of its own, both through LibretroHost and the link session
+// a std::thread of its own (or, with --fibers, on a fiber of this thread),
+// both through LibretroHost and the link session
 // (libretro_link_session.h), as piccolo's TOOLS > SECOND CONSOLE runs them.
 // The follower loads a real copy of the core file (two dlopens of one file
 // would share the core's globals).
 //
-// Usage: libretro_link_pair <core> <content> [frames] [--leader-start | --follower-start]
+// Usage: libretro_link_pair <core> <content> [frames] [--leader-start | --follower-start] [--fibers]
 //   --follower-start (default): the follower's START is held all along,
 //   --leader-start: the leader's (with cores/smoke/gb_link.asm, the console
 //   holding START clocks the transfers).
@@ -17,7 +18,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
-#include <thread>
 
 #include "host_fs.h"
 #include "host_log.h"
@@ -40,8 +40,9 @@ struct Follower
     uint8_t ram[RAM_SHOWN] = {};   // its work RAM's first bytes, kept before its game unloads
 };
 
-static void follower_run(Follower* follower)
+static void follower_run(void* user)
 {
+    Follower* follower = static_cast<Follower*>(user);
     LibretroHostConfig config = {};
     if (!libretro_host_load_core(follower->host, follower->core, &config) ||
         !libretro_host_load_game(follower->host, follower->content))
@@ -90,15 +91,21 @@ int main(int argc, char** argv)
 {
     if (argc < 3)
     {
-        std::printf("usage: libretro_link_pair <core> <content> [frames] [--leader-start | --follower-start]\n");
+        std::printf("usage: libretro_link_pair <core> <content> [frames] [--leader-start | --follower-start] [--fibers]\n");
         return 2;
     }
     const char* core = argv[1];
     const char* content = argv[2];
     uint32_t frames = DEFAULT_FRAMES;
     bool leader_start = false;
+    LibretroLinkRun run = LibretroLinkRun::thread;
     for (int i = 3; i < argc; i++)
     {
+        if (std::strcmp(argv[i], "--fibers") == 0)
+        {
+            run = LibretroLinkRun::fiber;
+            continue;
+        }
         if (std::strcmp(argv[i], "--leader-start") == 0)
         {
             leader_start = true;
@@ -147,7 +154,11 @@ int main(int argc, char** argv)
     follower.start_held = !leader_start;
     follower_host.link = &session;
     follower_host.link_console = follower.console;
-    std::thread thread(follower_run, &follower);
+    if (!libretro_link_session_start_follower(&session, run, follower_run, &follower))
+    {
+        std::printf("FAIL the follower could not start\n");
+        return 1;
+    }
 
     LibretroInputState input = {};
     if (leader_start)
@@ -159,8 +170,7 @@ int main(int argc, char** argv)
         libretro_host_set_input(&leader, &input);
         libretro_host_run_frame(&leader);
     }
-    libretro_link_session_stop_follower(&session);
-    thread.join();
+    libretro_link_session_finish_follower(&session);
 
     std::printf("libraries: leader %p, follower %p (%s)\n", leader.core.library.handle, follower_host.core.library.handle,
                 leader.core.library.handle != follower_host.core.library.handle ? "different" : "THE SAME");

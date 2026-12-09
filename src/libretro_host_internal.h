@@ -12,6 +12,7 @@
 void libretro_host_enter(LibretroHost* host);
 void libretro_host_leave(LibretroHost* host);
 LibretroHost* libretro_host_current();
+LibretroHost* libretro_host_swap_current(LibretroHost* host);   // the previous one
 bool RETRO_CALLCONV libretro_host_environment_callback(unsigned command, void* data);
 void RETRO_CALLCONV libretro_host_video_refresh_callback(const void* data, unsigned width, unsigned height, size_t pitch);
 void RETRO_CALLCONV libretro_host_audio_sample_callback(int16_t left, int16_t right);

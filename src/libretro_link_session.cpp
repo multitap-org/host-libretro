@@ -18,6 +18,10 @@
 #include "libretro_host_internal.h"
 #include <link_bus.h>
 
+#if HOST_LIBRETRO_FIBERS
+#include <libco.h>
+#endif
+
 // How long a console spins, waiting for the session's lock or for a peer's
 // change, before it lets the OS put it to sleep. Two consoles in step meet
 // up to a few thousand times a frame (the Game Boy Color's fast serial port:
@@ -75,6 +79,57 @@ static void session_lock(LibretroLinkSession* session)
 }
 
 // ---------------------------------------------------------------------------
+// Fibers (LibretroLinkRun::fiber)
+// ---------------------------------------------------------------------------
+
+#if HOST_LIBRETRO_FIBERS
+
+// The follower's stack: a std::thread's default on Linux, since its core
+// runs on it as it would on a thread.
+constexpr unsigned int LINK_FIBER_STACK = 8u * 1024u * 1024u;
+
+// libco's entry takes no argument: the session whose follower starts. Set
+// when the fiber is made, read once by the fiber when it first runs (one
+// session per process, one follower at a time).
+static LibretroLinkSession* g_fiber_starting = nullptr;
+
+// Switches to the other console's fiber: the leader's to the follower's and
+// back. The current host goes with it, because each is switched out from
+// inside its own core.
+static void fiber_switch(LibretroLinkSession* session)
+{
+    cothread_t self = co_active();
+    cothread_t other = self == session->leader_fiber ? session->follower_fiber : session->leader_fiber;
+    LibretroHost* current = libretro_host_swap_current(nullptr);
+    co_switch(other);
+    libretro_host_swap_current(current);
+}
+
+static void fiber_entry()
+{
+    LibretroLinkSession* session = g_fiber_starting;
+    g_fiber_starting = nullptr;
+    session->follower_entry(session->follower_user);
+    session->follower_done = true;
+    // A cothread's entry must never return: back to the leader, which deletes it.
+    for (;;)
+    {
+        co_switch(session->leader_fiber);
+    }
+}
+
+// A follower fiber that hasn't joined yet (still to load, or never run):
+// nothing makes the leader wait for it, so the leader gives it a turn at
+// its frame end.
+static bool fiber_wants_turn(const LibretroLinkSession* session)
+{
+    return session->run == LibretroLinkRun::fiber && session->follower_running && !session->follower_done &&
+           session->follower == 0;
+}
+
+#endif
+
+// ---------------------------------------------------------------------------
 // Helpers (under the session's lock)
 // ---------------------------------------------------------------------------
 
@@ -91,6 +146,17 @@ static void tell_change(LibretroLinkSession* session)
 // tests again.
 static void wait_for_change(LibretroLinkSession* session, std::unique_lock<std::mutex>* guard)
 {
+#if HOST_LIBRETRO_FIBERS
+    // One thread: nothing changes until the other console runs, so run it
+    // now. Its next wait switches back here.
+    if (session->run == LibretroLinkRun::fiber)
+    {
+        guard->unlock();
+        fiber_switch(session);
+        guard->lock();
+        return;
+    }
+#endif
     uint64_t seen = session->serial.load(std::memory_order_acquire);
     guard->unlock();
     std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
@@ -491,6 +557,17 @@ void libretro_link_session_frame_end(LibretroLinkSession* session, uint32_t cons
         return;
     }
     tell_change(session);
+#if HOST_LIBRETRO_FIBERS
+    // A fiber not joined yet runs only when given a turn: here it loads,
+    // joins (pairing with the leader's next frame) and stops at its first
+    // frame start.
+    if (fiber_wants_turn(session))
+    {
+        guard.unlock();
+        fiber_switch(session);
+        guard.lock();
+    }
+#endif
     // The leader's frame f ends once the follower has finished its frame f
     // too (first_frame moved past f), so both stand at an edge when the
     // step ends.
@@ -610,4 +687,69 @@ void libretro_link_session_leave(LibretroLinkSession* session, uint32_t console)
     self->interface_given = false;
     self->in_frame = false;
     tell_change(session);
+}
+
+bool libretro_link_session_start_follower(LibretroLinkSession* session, LibretroLinkRun run,
+                                          void (*entry)(void* user), void* user)
+{
+    if (session->follower_running)
+    {
+        host_log(LogLevel::error, "Link: a follower is already running");
+        return false;
+    }
+#if !HOST_LIBRETRO_FIBERS
+    if (run == LibretroLinkRun::fiber)
+    {
+        host_log(LogLevel::info, "Link: no fibers in this build, the follower runs on a thread");
+        run = LibretroLinkRun::thread;
+    }
+#endif
+    session->run = run;
+    session->follower_entry = entry;
+    session->follower_user = user;
+    session->follower_done = false;
+#if HOST_LIBRETRO_FIBERS
+    if (run == LibretroLinkRun::fiber)
+    {
+        session->leader_fiber = co_active();
+        session->follower_fiber = co_create(LINK_FIBER_STACK, fiber_entry);
+        if (session->follower_fiber == nullptr)
+        {
+            host_log(LogLevel::error, "Link: could not make the follower's fiber");
+            return false;
+        }
+        g_fiber_starting = session;
+        session->follower_running = true;
+        return true;
+    }
+#endif
+    session->follower_thread = std::thread(entry, user);
+    session->follower_running = true;
+    return true;
+}
+
+void libretro_link_session_finish_follower(LibretroLinkSession* session)
+{
+    if (!session->follower_running)
+    {
+        return;
+    }
+    libretro_link_session_stop_follower(session);
+#if HOST_LIBRETRO_FIBERS
+    if (session->run == LibretroLinkRun::fiber)
+    {
+        // It stops at its next frame start (or right after its load, if it
+        // never had a turn), unloads and returns.
+        while (!session->follower_done)
+        {
+            fiber_switch(session);
+        }
+        co_delete(session->follower_fiber);
+        session->follower_fiber = nullptr;
+        session->follower_running = false;
+        return;
+    }
+#endif
+    session->follower_thread.join();
+    session->follower_running = false;
 }

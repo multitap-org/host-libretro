@@ -50,6 +50,18 @@ target_link_libraries(host_libretro_link_bus PUBLIC libretro_api)
 find_package(Threads REQUIRED)
 target_link_libraries(host_libretro PUBLIC host_libretro_link_bus Threads::Threads)
 
+# libco (libretro-common, ISC): the link session's fibers (LibretroLinkRun::fiber),
+# third-party and built without our warning flags. Not in the browser build:
+# libco's fallback there (sjlj.c) doesn't build for wasm, and the browser runs
+# no second console yet; there a fiber follower runs on a thread.
+if(NOT EMSCRIPTEN)
+    get_target_property(HOST_LIBRETRO_LIBRETRO_INCLUDE libretro_api INTERFACE_INCLUDE_DIRECTORIES)
+    add_library(host_libretro_libco STATIC "${HOST_LIBRETRO_LIBRETRO_INCLUDE}/../libco/libco.c")
+    target_link_libraries(host_libretro_libco PUBLIC libretro_api)
+    target_link_libraries(host_libretro PUBLIC host_libretro_libco)
+    target_compile_definitions(host_libretro PRIVATE HOST_LIBRETRO_FIBERS=1)
+endif()
+
 multitap_set_project_flags(host_libretro)
 
 # A core linked into the program instead of loaded from a file

@@ -48,6 +48,16 @@ LibretroHost* libretro_host_current()
     return g_current_host;
 }
 
+// The link session's fibers: two hosts take turns on one thread, each
+// switched out from inside its own core, so the pointer goes with the
+// switch (no enter/leave pairing to check across it).
+LibretroHost* libretro_host_swap_current(LibretroHost* host)
+{
+    LibretroHost* before = g_current_host;
+    g_current_host = host;
+    return before;
+}
+
 // ---------------------------------------------------------------------------
 // Callbacks given to the core
 // ---------------------------------------------------------------------------
