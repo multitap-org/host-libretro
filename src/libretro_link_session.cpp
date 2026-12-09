@@ -4,17 +4,75 @@
 
 #include "libretro_link_session.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstring>
-#include <thread>
+
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
+#include <immintrin.h>
+#elif defined(_M_ARM64) || defined(_M_ARM)
+#include <intrin.h>
+#endif
 
 #include "host_log.h"
 #include "libretro_host_internal.h"
 #include <link_bus.h>
 
-// How many times a waiting advance looks for a peer's change before it
-// sleeps on the condition variable (each look yields the CPU once).
-constexpr uint32_t LINK_SPIN_LOOKS = 200;
+// How long a console spins, waiting for the session's lock or for a peer's
+// change, before it lets the OS put it to sleep. Two consoles in step meet
+// up to a few thousand times a frame (the Game Boy Color's fast serial port:
+// about 1100), and each meeting is a few hundred nanoseconds of the peer's
+// work: an OS sleep and wake (tens of microseconds, more on Windows) at every
+// one of them halved the frame rate. Past this the peer is likely off its
+// CPU (more threads than cores), and spinning on would only take a core.
+constexpr int64_t LINK_SPIN_NS = 50000;
+// Spin looks between two readings of the clock.
+constexpr uint32_t LINK_SPIN_LOOKS_PER_CLOCK = 32;
+
+// ---------------------------------------------------------------------------
+// Spinning
+// ---------------------------------------------------------------------------
+
+// One look's pause: tells the CPU this is a spin loop (less power, and the
+// other hardware thread of the core runs on). No system call, unlike
+// std::this_thread::yield. Wasm has no such instruction: a plain loop.
+static void spin_pause()
+{
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
+    _mm_pause();
+#elif defined(__aarch64__) || defined(__arm__)
+    __asm__ __volatile__("yield");
+#elif defined(_M_ARM64) || defined(_M_ARM)
+    __yield();
+#endif
+}
+
+static bool spin_over(std::chrono::steady_clock::time_point started)
+{
+    std::chrono::steady_clock::duration spent = std::chrono::steady_clock::now() - started;
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(spent).count() >= LINK_SPIN_NS;
+}
+
+// Takes the session's lock: spins on try_lock first, since whoever holds it
+// holds it for one bus call, and a contended std::mutex sleeps at once (the
+// two consoles' threads ask for it thousands of times a frame).
+static void session_lock(LibretroLinkSession* session)
+{
+    std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+    for (uint32_t look = 1;; look++)
+    {
+        if (session->lock.try_lock())
+        {
+            return;
+        }
+        spin_pause();
+        if (look % LINK_SPIN_LOOKS_PER_CLOCK == 0 && spin_over(started))
+        {
+            break;
+        }
+    }
+    session->lock.lock();
+}
 
 // ---------------------------------------------------------------------------
 // Helpers (under the session's lock)
@@ -27,22 +85,30 @@ static void tell_change(LibretroLinkSession* session)
     session->changed.notify_all();
 }
 
-// Waits for the next change (tell_change). Spins a little first with the
-// lock let go: a peer on another core usually answers within microseconds,
-// and a futex sleep and wake costs more than that. The caller tests again.
+// Waits for the next change (tell_change). Spins first with the lock let go
+// (LINK_SPIN_NS): a peer on another core usually answers within a
+// microsecond, and a sleep and wake costs far more than that. The caller
+// tests again.
 static void wait_for_change(LibretroLinkSession* session, std::unique_lock<std::mutex>* guard)
 {
     uint64_t seen = session->serial.load(std::memory_order_acquire);
     guard->unlock();
-    for (uint32_t i = 0; i < LINK_SPIN_LOOKS; i++)
+    std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+    for (uint32_t look = 1;; look++)
     {
         if (session->serial.load(std::memory_order_acquire) != seen)
         {
             break;
         }
-        std::this_thread::yield();
+        spin_pause();
+        if (look % LINK_SPIN_LOOKS_PER_CLOCK == 0 && spin_over(started))
+        {
+            break;
+        }
     }
-    guard->lock();
+    // guard owns nothing now (unlocked above): it takes the mutex over again.
+    session_lock(session);
+    *guard = std::unique_lock<std::mutex>(session->lock, std::adopt_lock);
     // The serial only moves under the lock, so no change can slip between
     // this test and the wait.
     if (session->serial.load(std::memory_order_acquire) == seen)
@@ -141,7 +207,8 @@ static retro_link_port_t* RETRO_CALLCONV link_attach(unsigned port, const char* 
     {
         return nullptr;
     }
-    std::lock_guard<std::mutex> guard(session->lock);
+    session_lock(session);
+    std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
     retro_link_port_t* handle = link_bus_attach(session->bus, console, port, protocol_id, clock_rate);
     if (handle == nullptr)
     {
@@ -171,7 +238,8 @@ static void RETRO_CALLCONV link_detach(retro_link_port_t* handle)
     {
         return;
     }
-    std::lock_guard<std::mutex> guard(session->lock);
+    session_lock(session);
+    std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
     link_bus_detach(session->bus, console, handle);
     tell_change(session);
 }
@@ -188,7 +256,8 @@ static int RETRO_CALLCONV link_peers(retro_link_port_t* handle, unsigned* count)
         }
         return -1;
     }
-    std::lock_guard<std::mutex> guard(session->lock);
+    session_lock(session);
+    std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
     return link_bus_peers(session->bus, console, handle, count);
 }
 
@@ -200,7 +269,8 @@ static bool RETRO_CALLCONV link_send(retro_link_port_t* handle, uint64_t tick, u
     {
         return false;
     }
-    std::lock_guard<std::mutex> guard(session->lock);
+    session_lock(session);
+    std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
     session->stats.sends++;
     bool sent = link_bus_send(session->bus, console, handle, tick, to, buf, len);
     tell_change(session);
@@ -219,7 +289,8 @@ static bool RETRO_CALLCONV link_recv(retro_link_port_t* handle, uint64_t* tick, 
         }
         return false;
     }
-    std::lock_guard<std::mutex> guard(session->lock);
+    session_lock(session);
+    std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
     return link_bus_recv(session->bus, console, handle, tick, from, buf, len);
 }
 
@@ -238,7 +309,8 @@ static const void* RETRO_CALLCONV link_peek(retro_link_port_t* handle, uint64_t*
         }
         return nullptr;
     }
-    std::lock_guard<std::mutex> guard(session->lock);
+    session_lock(session);
+    std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
     return link_bus_peek(session->bus, console, handle, tick, from, len);
 }
 
@@ -259,7 +331,8 @@ static void RETRO_CALLCONV link_advance_multi(retro_link_wait* const* waits, uns
         }
         return;
     }
-    std::unique_lock<std::mutex> guard(session->lock);
+    session_lock(session);
+    std::unique_lock<std::mutex> guard(session->lock, std::adopt_lock);
     session->stats.advances++;
     link_bus_publish(session->bus, console, waits, count);
     tell_change(session);
@@ -324,7 +397,8 @@ void libretro_link_session_destroy(LibretroLinkSession* session)
         return;
     }
     {
-        std::lock_guard<std::mutex> guard(session->lock);
+        session_lock(session);
+        std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
         link_bus_release(session->bus);
         session->released = true;
         tell_change(session);
@@ -339,7 +413,8 @@ bool libretro_link_session_environment(LibretroLinkSession* session, uint32_t co
     {
         return false;
     }
-    std::lock_guard<std::mutex> guard(session->lock);
+    session_lock(session);
+    std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
     if (link->ports != nullptr && !link_bus_set_ports(session->bus, console, link->ports))
     {
         host_log(LogLevel::warning, "Link: console %u gave a port list the bus refused", console);
@@ -367,7 +442,8 @@ bool libretro_link_session_frame_begin(LibretroLinkSession* session, uint32_t co
     {
         return true;
     }
-    std::unique_lock<std::mutex> guard(session->lock);
+    session_lock(session);
+    std::unique_lock<std::mutex> guard(session->lock, std::adopt_lock);
     LibretroLinkConsole* self = &session->consoles[console];
     if (console != 0 && self->joined)
     {
@@ -399,7 +475,8 @@ void libretro_link_session_frame_end(LibretroLinkSession* session, uint32_t cons
     {
         return;
     }
-    std::unique_lock<std::mutex> guard(session->lock);
+    session_lock(session);
+    std::unique_lock<std::mutex> guard(session->lock, std::adopt_lock);
     LibretroLinkConsole* self = &session->consoles[console];
     if (self->interface_given)
     {
@@ -434,7 +511,8 @@ void libretro_link_session_renumbered(LibretroLinkSession* session, uint32_t con
     {
         return;
     }
-    std::lock_guard<std::mutex> guard(session->lock);
+    session_lock(session);
+    std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
     if (session->consoles[console].interface_given)
     {
         link_bus_renumbered(session->bus, console);
@@ -448,7 +526,8 @@ void libretro_link_session_console_gone(LibretroLinkSession* session, uint32_t c
     {
         return;
     }
-    std::lock_guard<std::mutex> guard(session->lock);
+    session_lock(session);
+    std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
     LibretroLinkConsole* self = &session->consoles[console];
     // Its cables come out first (at its edge: its game just ended), so the
     // next follower's cable fits a two-port bus again.
@@ -472,7 +551,8 @@ void libretro_link_session_console_gone(LibretroLinkSession* session, uint32_t c
 
 uint32_t libretro_link_session_new_follower(LibretroLinkSession* session)
 {
-    std::lock_guard<std::mutex> guard(session->lock);
+    session_lock(session);
+    std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
     if (session->bus == nullptr || session->follower != 0 || session->next_console >= LIBRETRO_LINK_CONSOLES)
     {
         return 0;
@@ -492,7 +572,8 @@ void libretro_link_session_join(LibretroLinkSession* session, uint32_t console)
     {
         return;
     }
-    std::lock_guard<std::mutex> guard(session->lock);
+    session_lock(session);
+    std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
     LibretroLinkConsole* self = &session->consoles[console];
     // The leader's next frame to start is the follower's first: the bus
     // places the follower at the leader's first edge at or after the cable
@@ -510,14 +591,16 @@ void libretro_link_session_join(LibretroLinkSession* session, uint32_t console)
 
 void libretro_link_session_stop_follower(LibretroLinkSession* session)
 {
-    std::lock_guard<std::mutex> guard(session->lock);
+    session_lock(session);
+    std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
     session->stop_follower = true;
     tell_change(session);
 }
 
 void libretro_link_session_leave(LibretroLinkSession* session, uint32_t console)
 {
-    std::lock_guard<std::mutex> guard(session->lock);
+    session_lock(session);
+    std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
     LibretroLinkConsole* self = &session->consoles[console];
     if (session->follower == console)
     {

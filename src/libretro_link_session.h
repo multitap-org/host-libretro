@@ -15,7 +15,9 @@
 // advance can be granted. Upstream runs every console on a libco cothread of
 // one OS thread and parks an advance that can't be granted yet. Here each
 // console has its own OS thread, so:
-//   - every bus call is made under `lock`;
+//   - every bus call is made under `lock`, taken by spinning first (a
+//     contended std::mutex sleeps at once, and the consoles meet up to a few
+//     thousand times a frame);
 //   - an advance that can't be granted yet waits on `changed` until a peer
 //     publishes, sends or ends a frame (each of those notifies), or the bus is
 //     released. Grants still come only from what peers published: no host
