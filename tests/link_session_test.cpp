@@ -11,6 +11,7 @@
 // Usage: host_libretro_link_session_test
 // Exit code 0 = all checks passed. Each failure is printed.
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <mutex>
@@ -54,6 +55,7 @@ struct FakeCore
     uint64_t unbounded_grants = 0;
     uint32_t frames = 0;
     uint64_t joined_at = 0;         // a follower: the leader frame it ran first
+    std::atomic<bool> ready{false}; // a follower: it joined the lockstep, or failed to load
 };
 
 static FakeCore g_leader;
@@ -165,13 +167,19 @@ static bool fake_frame(FakeCore* core)
     return true;
 }
 
-static void follower_thread(FakeCore* core)
+// The follower's console is taken on the main thread before its thread
+// starts, as piccolo does it (app_second.cpp). Taken on the follower's thread,
+// a stop asked before that thread ran (the leader's solo frames take no time)
+// was cleared by new_follower, and the follower waited forever for a leader
+// frame: the Windows CI time-out.
+static void follower_thread(FakeCore* core, uint32_t console)
 {
-    uint32_t console = libretro_link_session_new_follower(&g_session);
-    if (console == 0 || !fake_load(core, console))
+    if (!fake_load(core, console))
     {
         std::printf("FAIL the follower could not load\n");
         g_failures++;
+        libretro_link_session_leave(&g_session, console);
+        core->ready = true;
         return;
     }
     libretro_link_session_join(&g_session, console);
@@ -179,6 +187,7 @@ static void follower_thread(FakeCore* core)
         std::lock_guard<std::mutex> guard(g_session.lock);
         core->joined_at = g_session.consoles[console].first_frame;
     }
+    core->ready = true;
     while (fake_frame(core))
     {
     }
@@ -188,7 +197,20 @@ static void follower_thread(FakeCore* core)
 
 static void run_linked(FakeCore* follower)
 {
-    std::thread thread(follower_thread, follower);
+    uint32_t console = libretro_link_session_new_follower(&g_session);
+    check(console != 0, "the session gives the follower a console");
+    if (console == 0)
+    {
+        return;
+    }
+    std::thread thread(follower_thread, follower, console);
+    // The leader runs solo while the follower loads, then LINKED_FRAMES
+    // frames with it.
+    while (!follower->ready)
+    {
+        fake_frame(&g_leader);
+        std::this_thread::yield();
+    }
     for (uint32_t i = 0; i < LINKED_FRAMES; i++)
     {
         fake_frame(&g_leader);
