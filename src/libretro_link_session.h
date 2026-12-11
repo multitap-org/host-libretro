@@ -61,6 +61,10 @@ struct LibretroLinkPortSeen
 struct LibretroLinkConsole
 {
     bool     interface_given = false;   // its core asked for the interface (frames go to the bus)
+    // The most consoles its cable joins, from its port list: the largest
+    // max_ports of its ports (2 for a Game Boy cable, 4 for a Game Boy
+    // Advance one; 255 for "no limit"); 0 when it gave no list.
+    uint32_t max_consoles = 0;
     bool     joined = false;            // a follower taking part in the lockstep
     bool     in_frame = false;
     uint64_t frames_started = 0;        // frames begun since the session was made
@@ -112,12 +116,28 @@ bool libretro_link_session_environment(LibretroLinkSession* session, uint32_t co
 bool libretro_link_session_frame_begin(LibretroLinkSession* session, uint32_t console);
 void libretro_link_session_frame_end(LibretroLinkSession* session, uint32_t console);
 
+// What the frontend needs to offer more consoles: whether the leader's core
+// asked for the interface, the most consoles its cable joins (0: it gave no
+// port list) and its first port's protocol ("gb-sio", "gba-sio"; "" for none
+// seen yet). Any thread.
+struct LibretroLinkLeaderInfo
+{
+    bool     interface_given = false;
+    uint32_t max_consoles = 0;
+    char     protocol_id[LIBRETRO_LINK_PROTOCOL_MAX] = {};
+};
+LibretroLinkLeaderInfo libretro_link_session_leader_info(LibretroLinkSession* session);
+
 // After the console's retro_unserialize or retro_reset (at a frame edge):
 // its ticks may have jumped, and the bus pairs them with the timeline again.
 void libretro_link_session_renumbered(LibretroLinkSession* session, uint32_t console);
 
 // After the console's retro_unload_game: its ports leave the bus.
 void libretro_link_session_console_gone(LibretroLinkSession* session, uint32_t console);
+
+// After the console's core was unloaded (retro_deinit): it no longer has the
+// interface; the next core asks again, or doesn't.
+void libretro_link_session_core_gone(LibretroLinkSession* session, uint32_t console);
 
 // A console for a new follower (set host->link_console to it before its core
 // loads); 0 when the session has none left.

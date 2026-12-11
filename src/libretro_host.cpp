@@ -498,6 +498,10 @@ void libretro_host_unload_core(LibretroHost* host)
     // its follower waits for the leader's first frame forever.
     LibretroLinkSession* link = host->link;
     uint32_t             link_console = host->link_console;
+    if (link != nullptr)
+    {
+        libretro_link_session_core_gone(link, link_console);   // the next core asks for the interface again, or not
+    }
     *host = LibretroHost{};
     host->link = link;
     host->link_console = link_console;

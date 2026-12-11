@@ -421,6 +421,14 @@ bool libretro_link_session_environment(LibretroLinkSession* session, uint32_t co
     }
     link_bus_set_flags(session->bus, console, link->flags);
     session->consoles[console].interface_given = true;
+    uint32_t max_consoles = 0;
+    for (uint32_t i = 0; link->ports != nullptr && link->ports[i] != nullptr; i++)
+    {
+        uint32_t most = link->ports[i]->max_ports == 0 || link->ports[i]->max_ports > 255u ? 255u
+                                                                                        : link->ports[i]->max_ports;
+        max_consoles = most > max_consoles ? most : max_consoles;
+    }
+    session->consoles[console].max_consoles = max_consoles;
     if (link->interface_version > RETRO_LINK_INTERFACE_VERSION)
     {
         link->interface_version = RETRO_LINK_INTERFACE_VERSION;
@@ -505,6 +513,29 @@ void libretro_link_session_frame_end(LibretroLinkSession* session, uint32_t cons
     tell_change(session);
 }
 
+LibretroLinkLeaderInfo libretro_link_session_leader_info(LibretroLinkSession* session)
+{
+    LibretroLinkLeaderInfo info = {};
+    if (session->bus == nullptr)
+    {
+        return info;
+    }
+    session_lock(session);
+    std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
+    const LibretroLinkConsole* leader = &session->consoles[0];
+    info.interface_given = leader->interface_given;
+    info.max_consoles = leader->max_consoles;
+    for (uint32_t i = 0; i < LIBRETRO_LINK_PORTS_MAX; i++)
+    {
+        if (leader->ports[i].attached)
+        {
+            std::memcpy(info.protocol_id, leader->ports[i].protocol_id, sizeof(info.protocol_id));
+            break;
+        }
+    }
+    return info;
+}
+
 void libretro_link_session_renumbered(LibretroLinkSession* session, uint32_t console)
 {
     if (session->bus == nullptr)
@@ -547,6 +578,18 @@ void libretro_link_session_console_gone(LibretroLinkSession* session, uint32_t c
         self->ports[i] = LibretroLinkPortSeen{};
     }
     tell_change(session);
+}
+
+void libretro_link_session_core_gone(LibretroLinkSession* session, uint32_t console)
+{
+    if (session->bus == nullptr || console >= LIBRETRO_LINK_CONSOLES)
+    {
+        return;
+    }
+    session_lock(session);
+    std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
+    session->consoles[console].interface_given = false;
+    session->consoles[console].max_consoles = 0;
 }
 
 uint32_t libretro_link_session_new_follower(LibretroLinkSession* session)
