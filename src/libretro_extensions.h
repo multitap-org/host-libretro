@@ -83,8 +83,10 @@ enum
     RETRO_ENVIRONMENT_EXT_SET_TEXT_INPUT = RETRO_ENVIRONMENT_PRIVATE | 0x4D03,
 
     /* struct retro_ext_direct_link *: the core fills `protocol`, the frontend
-     * the rest. Returns true when the frontend joins this console directly. */
-    RETRO_ENVIRONMENT_EXT_GET_DIRECT_LINK = RETRO_ENVIRONMENT_PRIVATE | 0x4D04
+     * the rest. Returns true when the frontend joins this console directly.
+     * (0x4D04-05 are the port adapters' and 0x4D06 load progress's, on their
+     * own branches: design-notes, "libretro extensions".) */
+    RETRO_ENVIRONMENT_EXT_GET_DIRECT_LINK = RETRO_ENVIRONMENT_PRIVATE | 0x4D07
 };
 
 enum retro_ext_text_input_mode
