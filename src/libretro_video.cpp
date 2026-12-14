@@ -1,6 +1,7 @@
 #include "libretro_video.h"
 
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <new>
 
@@ -177,4 +178,109 @@ void libretro_video_free(LibretroVideoFrame* frame)
 {
     delete[] frame->pixels;
     *frame = LibretroVideoFrame{};
+}
+
+bool libretro_video_views_check(const retro_video_views* map, LibretroVideoViews* out, char* why, size_t why_size)
+{
+    if (map->num_views == 0)
+    {
+        *out = LibretroVideoViews{};
+        return true;
+    }
+    if (map->num_views > RETRO_VIDEO_VIEWS_MAX || map->views == nullptr)
+    {
+        std::snprintf(why, why_size, "%u views (1 to %u, and a list)", map->num_views, RETRO_VIDEO_VIEWS_MAX);
+        return false;
+    }
+    // Per screen: how many views of each eye it has, and their size.
+    unsigned none[RETRO_VIDEO_VIEWS_MAX] = {};
+    unsigned left[RETRO_VIDEO_VIEWS_MAX] = {};
+    unsigned right[RETRO_VIDEO_VIEWS_MAX] = {};
+    unsigned eye_width[RETRO_VIDEO_VIEWS_MAX] = {};
+    unsigned eye_height[RETRO_VIDEO_VIEWS_MAX] = {};
+    unsigned screens = 0;
+    for (unsigned i = 0; i < map->num_views; i++)
+    {
+        const retro_video_view* view = &map->views[i];
+        if (view->width == 0 || view->height == 0 || view->width > LIBRETRO_VIDEO_MAX_SIDE || view->height > LIBRETRO_VIDEO_MAX_SIDE
+            || view->x > LIBRETRO_VIDEO_MAX_SIDE || view->y > LIBRETRO_VIDEO_MAX_SIDE)
+        {
+            std::snprintf(why, why_size, "view %u: %ux%u at %u,%u", i, view->width, view->height, view->x, view->y);
+            return false;
+        }
+        if (view->screen >= RETRO_VIDEO_VIEWS_MAX)
+        {
+            std::snprintf(why, why_size, "view %u: screen %u", i, view->screen);
+            return false;
+        }
+        // NaN fails both comparisons: refused too.
+        if (view->aspect_ratio > 0.0f && !(view->aspect_ratio >= 0.01f && view->aspect_ratio <= 100.0f))
+        {
+            std::snprintf(why, why_size, "view %u: aspect %.4f", i, static_cast<double>(view->aspect_ratio));
+            return false;
+        }
+        if (!(view->aspect_ratio > 0.0f) && !(view->aspect_ratio <= 0.0f))
+        {
+            std::snprintf(why, why_size, "view %u: aspect is not a number", i);
+            return false;
+        }
+        if (view->eye == RETRO_VIDEO_VIEW_EYE_NONE)
+        {
+            none[view->screen]++;
+        }
+        else if (view->eye == RETRO_VIDEO_VIEW_EYE_LEFT || view->eye == RETRO_VIDEO_VIEW_EYE_RIGHT)
+        {
+            unsigned* count = view->eye == RETRO_VIDEO_VIEW_EYE_LEFT ? left : right;
+            count[view->screen]++;
+            if (eye_width[view->screen] == 0)
+            {
+                eye_width[view->screen] = view->width;
+                eye_height[view->screen] = view->height;
+            }
+            else if (eye_width[view->screen] != view->width || eye_height[view->screen] != view->height)
+            {
+                std::snprintf(why, why_size, "screen %u: its two eyes differ in size", view->screen);
+                return false;
+            }
+        }
+        else
+        {
+            std::snprintf(why, why_size, "view %u: eye %u", i, view->eye);
+            return false;
+        }
+        if (view->screen + 1 > screens)
+        {
+            screens = view->screen + 1;
+        }
+    }
+    // Screens number from 0 with no gaps; each one is one NONE view or one LEFT + one RIGHT.
+    for (unsigned s = 0; s < screens; s++)
+    {
+        bool mono = none[s] == 1 && left[s] == 0 && right[s] == 0;
+        bool stereo = none[s] == 0 && left[s] == 1 && right[s] == 1;
+        if (!mono && !stereo)
+        {
+            std::snprintf(why, why_size, "screen %u: %u plain, %u left, %u right views", s, none[s], left[s], right[s]);
+            return false;
+        }
+    }
+    out->count = map->num_views;
+    for (unsigned i = 0; i < map->num_views; i++)
+    {
+        out->view[i] = map->views[i];
+    }
+    return true;
+}
+
+bool libretro_video_views_fit(const LibretroVideoViews* views, unsigned width, unsigned height)
+{
+    for (unsigned i = 0; i < views->count; i++)
+    {
+        const retro_video_view* view = &views->view[i];
+        if (view->x + view->width > width || view->y + view->height > height)
+        {
+            return false;
+        }
+    }
+    return true;
 }

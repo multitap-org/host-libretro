@@ -446,6 +446,7 @@ void libretro_host_unload_game(LibretroHost* host)
     host->text_input.serial++;
 
     libretro_video_free(&host->video);
+    host->views_pending = LibretroVideoViews{};   // a map belongs to the game
     libretro_audio_free(&host->audio);
 
     // Only now: the core may have pointed into these buffers until retro_unload_game().

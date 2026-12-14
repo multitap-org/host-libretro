@@ -198,6 +198,12 @@ struct LibretroHost
 
     // Video, audio and input exchanged with the core (see libretro_video.h, libretro_audio.h).
     LibretroVideoFrame  video = {};
+    // Video views (RETRO_ENVIRONMENT_SET_VIDEO_VIEWS): the frontend sets
+    // views_presented while it would lay a map out itself (GET_VIDEO_VIEWS_STATUS
+    // answers PRESENTS); the core's latest valid map waits here and is copied into
+    // `video` with the next frame it sends.
+    bool                views_presented = false;
+    LibretroVideoViews  views_pending   = {};
     LibretroAudioBuffer audio = {};   // this frame's audio only: cleared by every run_frame
     LibretroInputState  input = {};
     LibretroHostStats  stats = {};
