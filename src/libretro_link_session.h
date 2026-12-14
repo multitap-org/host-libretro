@@ -29,7 +29,7 @@
 //     two leader frames both consoles stand at an edge, and the frontend can
 //     stop the follower there.
 //
-// The follower runs one of two ways (LibretroLinkRun), chosen when it starts:
+// The follower runs one of three ways (LibretroLinkRun), chosen when it starts:
 //   - thread: the above, both consoles at once on two cores. Best while the
 //     consoles meet rarely (an idle cable meets about 34 times a frame).
 //   - fiber: a libco cothread of the leader's thread, as upstream does. One
@@ -38,12 +38,17 @@
 //     Best while they meet often: the Game Boy Color's fast serial port meets
 //     about 1100 times a frame, each after about a microsecond of emulation,
 //     and two threads spend most of that frame handing the lock over.
+//   - turns (EXPERIMENT, to measure against fiber): a thread of its own, but
+//     still one console at a time: a console that would wait hands a turn
+//     over (an atomic, spun on, then a condition variable) instead of
+//     switching fibers. No libco, so debuggers and sanitizers see two plain
+//     threads; each hand-over crosses cores.
 //
 // The direct link (RETRO_ENVIRONMENT_EXT_GET_DIRECT_LINK, libretro_extensions.h;
 // EXPERIMENT, feature-link-cable-direct): a core that asks for it at load is
-// joined without the bus. Only with fibers: the leader's core asking makes
-// the follower start on a fiber (libretro_link_session_follower_run), and the
-// consoles take turns on the leader's thread. Each tells the session where it
+// joined without the bus. Only while the consoles take turns (fiber or
+// turns): the leader's core asking makes the follower start on a fiber, or
+// with turns where there are no fibers (libretro_link_session_follower_run). Each tells the session where it
 // stands at every yield; the session switches to the other only when it is
 // behind what it was allowed, and a console that waits at a frame edge lets
 // the other run up to its own bound past that edge. Messages go straight
@@ -119,6 +124,7 @@ enum class LibretroLinkRun
 {
     thread,
     fiber,
+    turns,   // EXPERIMENT: as fiber, one console at a time, but each on a thread of its own
 };
 
 struct LibretroLinkStats
@@ -155,6 +161,13 @@ struct LibretroLinkSession
     void* leader_fiber = nullptr;       // run == fiber: libco's cothread_t of the leader's thread
     void* follower_fiber = nullptr;     // the follower's cothread
     bool follower_done = false;         // its entry returned (the fiber waits to be deleted)
+    // run == turns: whose turn it is (0 the leader, 1 the follower), and a
+    // side asleep waiting for it.
+    std::thread::id         leader_thread;
+    std::atomic<uint32_t>   turn{0};
+    std::atomic<bool>       turn_sleeping[2] = {};
+    std::mutex              turn_lock;
+    std::condition_variable turn_changed;
 
     // The direct link (see the top of this file). direct_wanted: the
     // leader's core took it, so followers start on a fiber.
@@ -180,8 +193,8 @@ bool libretro_link_session_environment(LibretroLinkSession* session, uint32_t co
 bool libretro_link_session_frame_begin(LibretroLinkSession* session, uint32_t console);
 void libretro_link_session_frame_end(LibretroLinkSession* session, uint32_t console);
 
-// What EXT_GET_DIRECT_LINK answers to the core of `console`: false where
-// there are no fibers (the core stays on the link interface).
+// What EXT_GET_DIRECT_LINK answers to the core of `console` (false only for
+// a bad console).
 bool libretro_link_session_direct(LibretroLinkSession* session, uint32_t console, retro_ext_direct_link* link);
 
 // How a follower should run: on a fiber when the leader's core took the
