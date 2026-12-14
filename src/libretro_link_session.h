@@ -96,6 +96,7 @@ struct LibretroLinkConsole
     uint64_t frames_started = 0;        // frames begun since the session was made
     uint64_t frames_done = 0;           // frames finished
     uint64_t first_frame = 0;           // a follower: the leader frame it runs first
+    bool     stop = false;              // a follower: leave at its next frame start (stop_console)
     LibretroLinkPortSeen ports[LIBRETRO_LINK_PORTS_MAX] = {};
 };
 
@@ -154,6 +155,7 @@ struct LibretroLinkSession
     std::thread follower_thread;        // run == thread
     void* leader_fiber = nullptr;       // run == fiber: libco's cothread_t of the leader's thread
     void* follower_fiber = nullptr;     // the follower's cothread
+    std::thread threads[LIBRETRO_LINK_CONSOLES];   // start_console's followers (several, threads only)
     bool follower_done = false;         // its entry returned (the fiber waits to be deleted)
 
     // The direct link (see the top of this file). direct_wanted: the
@@ -240,3 +242,16 @@ bool libretro_link_session_start_follower(LibretroLinkSession* session, Libretro
 // Stops the follower (libretro_link_session_stop_follower) and waits for its
 // entry to return. From the leader's thread, between leader frames.
 void libretro_link_session_finish_follower(LibretroLinkSession* session);
+
+// Several followers (3 more consoles on a Game Boy Advance's cable), each on
+// a thread of its own: as start_follower with LibretroLinkRun::thread, but
+// for `console` (from new_follower), any number at once. The leader's frame
+// ends once every joined follower has ended the same frame. Not with fibers
+// or the direct link, which pair the leader with one follower (new_follower
+// gives no second console there). stop asks `console` alone to leave at its
+// next frame start; finish stops it and waits for its entry to return. From
+// the leader's thread, between leader frames.
+bool libretro_link_session_start_console(LibretroLinkSession* session, uint32_t console, void (*entry)(void* user),
+                                         void* user);
+void libretro_link_session_stop_console(LibretroLinkSession* session, uint32_t console);
+void libretro_link_session_finish_console(LibretroLinkSession* session, uint32_t console);

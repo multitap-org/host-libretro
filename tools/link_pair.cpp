@@ -6,7 +6,8 @@
 // The follower loads a real copy of the core file (two dlopens of one file
 // would share the core's globals).
 //
-// Usage: libretro_link_pair <core> <content> [frames] [--leader-start | --follower-start] [--fibers]
+// Usage: libretro_link_pair <core> <content> [frames] [--leader-start | --follower-start] [--fibers] [--consoles N]
+//   --consoles N: N consoles in all, 2 to 4 (3 and 4: every follower on a thread of its own).
 //   --follower-start (default): the follower's START is held all along,
 //   --leader-start: the leader's (with cores/smoke/gb_link.asm, the console
 //   holding START clocks the transfers).
@@ -27,6 +28,7 @@
 
 constexpr uint32_t DEFAULT_FRAMES = 600;
 constexpr uint32_t RAM_SHOWN = 4;
+constexpr uint32_t MAX_CONSOLES = 4;   // a Game Boy Advance's cable
 
 struct Follower
 {
@@ -92,22 +94,27 @@ int main(int argc, char** argv)
 {
     if (argc < 3)
     {
-        std::printf("usage: libretro_link_pair <core> <content> [frames] [--leader-start | --follower-start] [--fibers]\n");
+        std::printf("usage: libretro_link_pair <core> <content> [frames] [--leader-start | --follower-start] [--fibers] "
+                    "[--consoles N]\n");
         return 2;
     }
     const char* core = argv[1];
     const char* content = argv[2];
     uint32_t frames = DEFAULT_FRAMES;
     bool leader_start = false;
+    uint32_t consoles = 2;
     LibretroLinkRun run = LibretroLinkRun::thread;
     for (int i = 3; i < argc; i++)
     {
         if (std::strcmp(argv[i], "--fibers") == 0)
         {
             run = LibretroLinkRun::fiber;
-            continue;
         }
-        if (std::strcmp(argv[i], "--leader-start") == 0)
+        else if (std::strcmp(argv[i], "--consoles") == 0 && i + 1 < argc)
+        {
+            consoles = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+        }
+        else if (std::strcmp(argv[i], "--leader-start") == 0)
         {
             leader_start = true;
         }
@@ -120,19 +127,36 @@ int main(int argc, char** argv)
             frames = static_cast<uint32_t>(std::strtoul(argv[i], nullptr, 10));
         }
     }
+    if (consoles < 2 || consoles > MAX_CONSOLES)
+    {
+        std::printf("FAIL --consoles takes 2 to %u\n", MAX_CONSOLES);
+        return 2;
+    }
+    uint32_t follower_count = consoles - 1;
+    if (follower_count > 1 && run == LibretroLinkRun::fiber)
+    {
+        std::printf("FAIL several followers run on threads only\n");
+        return 2;
+    }
     host_log_set_min_level(LogLevel::warning);
 
-    // The copy: same folder, so the core finds what it might look for next to itself.
-    std::string copy = std::string(core) + ".link-pair-copy";
-    if (!host_fs_copy(core, copy.c_str()))
+    // The copies: same folder, so the core finds what it might look for
+    // next to itself. One per follower (each a library of its own).
+    static std::string copies[MAX_CONSOLES];
+    for (uint32_t i = 0; i < follower_count; i++)
     {
-        std::printf("FAIL could not copy %s\n", core);
-        return 1;
+        copies[i] = std::string(core) + ".link-pair-copy" + std::to_string(i + 1);
+        if (!host_fs_copy(core, copies[i].c_str()))
+        {
+            std::printf("FAIL could not copy %s\n", core);
+            return 1;
+        }
     }
 
     static LibretroLinkSession session;
     static LibretroHost leader;
-    static LibretroHost follower_host;
+    static LibretroHost follower_hosts[MAX_CONSOLES];
+    static Follower followers[MAX_CONSOLES];
     if (!libretro_link_session_create(&session))
     {
         return 1;
@@ -146,23 +170,44 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    Follower follower;
-    follower.session = &session;
-    follower.host = &follower_host;
-    follower.core = copy.c_str();
-    follower.content = content;
-    follower.console = libretro_link_session_new_follower(&session);
-    follower.start_held = !leader_start;
-    follower_host.link = &session;
-    follower_host.link_console = follower.console;
+    for (uint32_t i = 0; i < follower_count; i++)
+    {
+        Follower* follower = &followers[i];
+        follower->session = &session;
+        follower->host = &follower_hosts[i];
+        follower->core = copies[i].c_str();
+        follower->content = content;
+        follower->console = libretro_link_session_new_follower(&session);
+        follower->start_held = !leader_start;
+        follower_hosts[i].link = &session;
+        follower_hosts[i].link_console = follower->console;
+        if (follower->console == 0)
+        {
+            std::printf("FAIL the session gave no console to follower %u\n", i + 1);
+            return 1;
+        }
+    }
     // A core on the direct link runs its follower on a fiber, as piccolo does.
     if (libretro_link_session_follower_run(&session) == LibretroLinkRun::fiber)
     {
         run = LibretroLinkRun::fiber;
     }
-    if (!libretro_link_session_start_follower(&session, run, follower_run, &follower))
+    bool started = false;
+    if (follower_count == 1)
     {
-        std::printf("FAIL the follower could not start\n");
+        started = libretro_link_session_start_follower(&session, run, follower_run, &followers[0]);
+    }
+    else
+    {
+        started = true;
+        for (uint32_t i = 0; i < follower_count && started; i++)
+        {
+            started = libretro_link_session_start_console(&session, followers[i].console, follower_run, &followers[i]);
+        }
+    }
+    if (!started)
+    {
+        std::printf("FAIL a follower could not start\n");
         return 1;
     }
 
@@ -171,22 +216,37 @@ int main(int argc, char** argv)
     {
         input.joypad_buttons[0] = static_cast<uint16_t>(1u << RETRO_DEVICE_ID_JOYPAD_START);
     }
-    std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
     for (uint32_t i = 0; i < frames; i++)
     {
         libretro_host_set_input(&leader, &input);
         libretro_host_run_frame(&leader);
     }
-    double elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-    libretro_link_session_finish_follower(&session);
-    std::printf("run: %s, %.3f ms a frame (with the follower's start)\n",
+    double elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+    if (follower_count == 1)
+    {
+        libretro_link_session_finish_follower(&session);
+    }
+    else
+    {
+        for (uint32_t i = 0; i < follower_count; i++)
+        {
+            libretro_link_session_finish_console(&session, followers[i].console);
+        }
+    }
+    std::printf("run: %u consoles, %s, %.3f ms a frame (with the followers' start)\n", consoles,
                 run == LibretroLinkRun::fiber ? (session.direct_wanted ? "fiber, direct link" : "fiber") : "thread",
                 frames > 0 ? elapsed_ms / frames : 0.0);
 
-    std::printf("libraries: leader %p, follower %p (%s)\n", leader.core.library.handle, follower_host.core.library.handle,
-                leader.core.library.handle != follower_host.core.library.handle ? "different" : "THE SAME");
-    std::printf("frames: leader %u, follower %u; link: %llu advances, %llu waited, %llu sends, %llu steps\n", frames,
-                follower.frames, static_cast<unsigned long long>(session.stats.advances),
+    std::printf("frames: leader %u, followers", frames);
+    bool all_loaded = true;
+    for (uint32_t i = 0; i < follower_count; i++)
+    {
+        std::printf(" %u", followers[i].frames);
+        all_loaded = all_loaded && followers[i].loaded;
+    }
+    std::printf("; link: %llu advances, %llu waited, %llu sends, %llu steps\n",
+                static_cast<unsigned long long>(session.stats.advances),
                 static_cast<unsigned long long>(session.stats.waits), static_cast<unsigned long long>(session.stats.sends),
                 static_cast<unsigned long long>(session.stats.steps));
     const uint8_t* data = nullptr;
@@ -195,15 +255,18 @@ int main(int argc, char** argv)
     {
         print_ram("leader  ", data);
     }
-    if (follower.loaded)
+    for (uint32_t i = 0; i < follower_count; i++)
     {
-        print_ram("follower", follower.ram);
+        if (followers[i].loaded)
+        {
+            print_ram("follower", followers[i].ram);
+        }
+        libretro_host_unload_core(&follower_hosts[i]);
+        host_fs_remove_file(copies[i].c_str());
     }
 
-    libretro_host_unload_core(&follower_host);
     libretro_host_unload_game(&leader);
     libretro_host_unload_core(&leader);
     libretro_link_session_destroy(&session);
-    host_fs_remove_file(copy.c_str());
-    return follower.loaded ? 0 : 1;
+    return all_loaded ? 0 : 1;
 }
