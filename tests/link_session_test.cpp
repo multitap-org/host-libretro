@@ -216,13 +216,14 @@ static void follower_entry(void* user)
         return;
     }
     libretro_link_session_join(&g_session, console);
-    {
-        std::lock_guard<std::mutex> guard(g_session.lock);
-        core->joined_at = g_session.consoles[console].first_frame;
-    }
     core->ready = true;
     while (fake_frame(core))
     {
+    }
+    // The leader frame it ran first: first_frame moved on by one each frame.
+    {
+        std::lock_guard<std::mutex> guard(g_session.lock);
+        core->joined_at = g_session.consoles[console].first_frame - core->frames;
     }
     libretro_link_session_console_gone(&g_session, console);
     libretro_link_session_leave(&g_session, console);
@@ -266,6 +267,8 @@ static bool run_linked(FakeCore* const* followers, uint32_t count, LibretroLinkR
             std::this_thread::yield();
         }
     }
+    // The leader joins them at its next frame end.
+    fake_frame(&g_leader);
     check(libretro_link_session_has_follower(&g_session), "a joined follower links the leader");
     for (uint32_t i = 0; i < LINKED_FRAMES; i++)
     {

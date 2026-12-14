@@ -364,6 +364,8 @@ static void cable_matching(LibretroLinkSession* session, uint32_t console)
     }
 }
 
+static void join_asked(LibretroLinkSession* session);
+
 // A joined follower hasn't finished the leader's frame `frame` yet.
 static bool follower_behind(const LibretroLinkSession* session, uint64_t frame)
 {
@@ -693,7 +695,8 @@ bool libretro_link_session_environment(LibretroLinkSession* session, uint32_t co
 static bool wait_leader(LibretroLinkSession* session, uint32_t console, std::unique_lock<std::mutex>* guard)
 {
     const LibretroLinkConsole* self = &session->consoles[console];
-    while (!self->stop && !session->released && session->consoles[0].frames_started <= self->first_frame)
+    while (!self->stop && !session->released &&
+           (self->join_asked || session->consoles[0].frames_started <= self->first_frame))
     {
         wait_for_change(session, guard);
     }
@@ -708,7 +711,7 @@ bool libretro_link_session_wait_leader(LibretroLinkSession* session, uint32_t co
     }
     session_lock(session);
     std::unique_lock<std::mutex> guard(session->lock, std::adopt_lock);
-    if (!session->consoles[console].joined)
+    if (!session->consoles[console].joined && !session->consoles[console].join_asked)
     {
         return true;
     }
@@ -724,7 +727,7 @@ bool libretro_link_session_frame_begin(LibretroLinkSession* session, uint32_t co
     session_lock(session);
     std::unique_lock<std::mutex> guard(session->lock, std::adopt_lock);
     LibretroLinkConsole* self = &session->consoles[console];
-    if (console != 0 && self->joined && !wait_leader(session, console, &guard))
+    if (console != 0 && (self->joined || self->join_asked) && !wait_leader(session, console, &guard))
     {
         return false;
     }
@@ -781,6 +784,7 @@ void libretro_link_session_frame_end(LibretroLinkSession* session, uint32_t cons
     }
     link_bus_step_end(session->bus);
     session->stats.steps++;
+    join_asked(session);
     tell_change(session);
 }
 
@@ -922,20 +926,37 @@ void libretro_link_session_join(LibretroLinkSession* session, uint32_t console)
     }
     session_lock(session);
     std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
-    LibretroLinkConsole* self = &session->consoles[console];
-    // The leader's next frame to start is the follower's first: the bus
-    // places the follower at the leader's first edge at or after the cable
-    // goes in, which is that frame's start (the leader inside frame f: f's
-    // end; at an edge: that edge). Cabling and this choice happen under one
-    // lock, so the two agree.
-    self->first_frame = session->consoles[0].frames_started;
-    self->joined = true;
-    session->follower = console;
-    direct_fresh_pair(session, console);
-    cable_matching(session, console);
-    host_log(LogLevel::info, "Link: console %u joined at the leader's frame %llu", console,
-             static_cast<unsigned long long>(self->first_frame));
+    // Asked only: the leader joins it at its next frame end, where every
+    // console stands at an edge (join_asked). Cabled here, inside the
+    // leader's frame, it could be a peer of a follower inside its first frame,
+    // whose frame edge the bus doesn't know until that frame's end: the bus
+    // held that follower's grant for this one, which waited for the leader's
+    // next frame, which waited for that follower. A deadlock.
+    session->consoles[console].join_asked = true;
     tell_change(session);
+}
+
+// At the leader's frame end, every console at an edge: each follower that
+// asked joins from the leader's next frame on (the bus places it at this
+// edge, where its cable goes in).
+static void join_asked(LibretroLinkSession* session)
+{
+    for (uint32_t console = 1; console < LIBRETRO_LINK_CONSOLES; console++)
+    {
+        LibretroLinkConsole* self = &session->consoles[console];
+        if (!self->join_asked)
+        {
+            continue;
+        }
+        self->join_asked = false;
+        self->first_frame = session->consoles[0].frames_started;
+        self->joined = true;
+        session->follower = console;
+        direct_fresh_pair(session, console);
+        cable_matching(session, console);
+        host_log(LogLevel::info, "Link: console %u joined at the leader's frame %llu", console,
+                 static_cast<unsigned long long>(self->first_frame));
+    }
 }
 
 void libretro_link_session_leave(LibretroLinkSession* session, uint32_t console)
@@ -944,6 +965,7 @@ void libretro_link_session_leave(LibretroLinkSession* session, uint32_t console)
     std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
     LibretroLinkConsole* self = &session->consoles[console];
     self->joined = false;
+    self->join_asked = false;
     if (session->follower == console)
     {
         session->follower = other_joined(session, console);

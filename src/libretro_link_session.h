@@ -95,6 +95,7 @@ struct LibretroLinkConsole
     // Advance one; 255 for "no limit"); 0 when it gave no list.
     uint32_t max_consoles = 0;
     bool     taken = false;             // a follower: given by new_follower, not yet freed by finish_console
+    bool     join_asked = false;        // a follower: join was called, the leader joins it at its frame end
     bool     joined = false;            // a follower taking part in the lockstep
     uint64_t frames_started = 0;        // frames begun since the session was made
     uint64_t first_frame = 0;           // a follower: the leader frame it runs first
@@ -230,9 +231,11 @@ void libretro_link_session_core_gone(LibretroLinkSession* session, uint32_t cons
 // libretro_link_session_finish_console, started or not.
 uint32_t libretro_link_session_new_follower(LibretroLinkSession* session);
 
-// The follower takes part from the leader's next frame on: call from its
-// thread once its game is loaded, before its first run_frame. Its ports are
-// cabled to the leader's of the same number and protocol.
+// The follower takes part in the lockstep: call from its thread once its game
+// is loaded, before its first run_frame. The leader joins it at its next frame
+// end, where every console stands at an edge; its ports are cabled to the
+// leader's of the same number and protocol there, and it runs from the
+// leader's next frame on (its first frame_begin waits for that).
 void libretro_link_session_join(LibretroLinkSession* session, uint32_t console);
 // The follower's run is done (after its unload): its cables come out and
 // the leader no longer waits.
