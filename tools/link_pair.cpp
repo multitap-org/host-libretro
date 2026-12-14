@@ -192,18 +192,10 @@ int main(int argc, char** argv)
     {
         run = LibretroLinkRun::fiber;
     }
-    bool started = false;
-    if (follower_count == 1)
+    bool started = true;
+    for (uint32_t i = 0; i < follower_count && started; i++)
     {
-        started = libretro_link_session_start_follower(&session, run, follower_run, &followers[0]);
-    }
-    else
-    {
-        started = true;
-        for (uint32_t i = 0; i < follower_count && started; i++)
-        {
-            started = libretro_link_session_start_console(&session, followers[i].console, follower_run, &followers[i]);
-        }
+        started = libretro_link_session_start_console(&session, followers[i].console, run, follower_run, &followers[i]);
     }
     if (!started)
     {
@@ -223,16 +215,9 @@ int main(int argc, char** argv)
         libretro_host_run_frame(&leader);
     }
     double elapsed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
-    if (follower_count == 1)
+    for (uint32_t i = 0; i < follower_count; i++)
     {
-        libretro_link_session_finish_follower(&session);
-    }
-    else
-    {
-        for (uint32_t i = 0; i < follower_count; i++)
-        {
-            libretro_link_session_finish_console(&session, followers[i].console);
-        }
+        libretro_link_session_finish_console(&session, followers[i].console);
     }
     std::printf("run: %u consoles, %s, %.3f ms a frame (with the followers' start)\n", consoles,
                 run == LibretroLinkRun::fiber ? (session.direct_wanted ? "fiber, direct link" : "fiber") : "thread",

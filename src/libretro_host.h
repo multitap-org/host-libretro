@@ -336,8 +336,8 @@ void libretro_host_set_run_ahead(LibretroHost* host, unsigned frames);
 // the console is linked.
 unsigned libretro_host_run_ahead_applied(const LibretroHost* host);
 
-// The console is linked to another that is running (its session has a
-// follower). Then it loads no state and runs no run-ahead: a console that
+// The console is linked to another that is running (a console of its
+// session has joined the lockstep). Then it loads no state and runs no run-ahead: a console that
 // jumps in time alone leaves its peer behind (the link desyncs).
 bool libretro_host_linked(const LibretroHost* host);
 

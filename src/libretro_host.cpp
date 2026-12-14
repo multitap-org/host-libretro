@@ -206,6 +206,16 @@ bool libretro_host_load_core(LibretroHost* host, const char* core_path, const Li
 // Game
 // ---------------------------------------------------------------------------
 
+// A load the core refused: ports it attached while loading leave the bus,
+// as at an unload (the interface's detach-on-unload covers a failed load too).
+static void link_load_failed(LibretroHost* host)
+{
+    if (host->link != nullptr)
+    {
+        libretro_link_session_console_gone(host->link, host->link_console);
+    }
+}
+
 // What follows a successful retro_load_game / retro_load_game_special.
 static void game_loaded(LibretroHost* host)
 {
@@ -294,6 +304,7 @@ bool libretro_host_load_game(LibretroHost* host, const char* content_path)
     if (!loaded)
     {
         host_log(LogLevel::error, "retro_load_game failed");
+        link_load_failed(host);
         delete[] host->content_data;
         host->content_data = nullptr;
         host->content_size = 0;
@@ -411,6 +422,7 @@ bool libretro_host_load_game_special(LibretroHost* host, const char* ident, cons
 
     if (!ready)
     {
+        link_load_failed(host);
         free_special_content(host);
         host->content_path[0] = '\0';
         return false;
