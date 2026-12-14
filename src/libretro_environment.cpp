@@ -330,6 +330,34 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
             return EnvironmentResult::handled;
         }
 
+        case RETRO_ENVIRONMENT_GET_VIDEO_VIEWS_STATUS:
+        {
+            if (data == nullptr)
+            {
+                return null_data(note, note_size);
+            }
+            // PRESENTS only while the frontend lays views out; never STEREO or HMD (no 3D output).
+            *static_cast<unsigned*>(data) = host->views_presented ? RETRO_VIDEO_VIEWS_STATUS_PRESENTS : 0;
+            return EnvironmentResult::handled;
+        }
+
+        case RETRO_ENVIRONMENT_SET_VIDEO_VIEWS:
+        {
+            if (data == nullptr)
+            {
+                return null_data(note, note_size);
+            }
+            // Cores send it every frame (the log counts repeats as debug).
+            LibretroVideoViews checked = host->views_pending;
+            if (!libretro_video_views_check(static_cast<const retro_video_views*>(data), &checked, note, note_size))
+            {
+                return EnvironmentResult::rejected;   // the previous map stays in effect
+            }
+            std::snprintf(note, note_size, "%u views", checked.count);
+            host->views_pending = checked;
+            return EnvironmentResult::handled;
+        }
+
         case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO:
         {
             if (data == nullptr)

@@ -137,6 +137,7 @@ void RETRO_CALLCONV libretro_host_video_refresh_callback(const void* data, unsig
         host->stats.video_errors++;
         return;
     }
+    host->video.views = host->views_pending;
     host->stats.video_frames++;
 }
 

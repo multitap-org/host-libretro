@@ -87,6 +87,13 @@ target_link_libraries(host_libretro_video_test PRIVATE host_libretro)
 multitap_set_project_flags(host_libretro_video_test)
 add_test(NAME host_libretro_video_conversion COMMAND host_libretro_video_test)
 
+# The video views map (SET_VIDEO_VIEWS): libretro's rules, and the fit to a frame.
+add_executable(host_libretro_video_views_test tests/video_views_test.cpp)
+target_link_libraries(host_libretro_video_views_test PRIVATE host_libretro)
+multitap_set_project_flags(host_libretro_video_views_test)
+add_test(NAME host_libretro_video_views COMMAND host_libretro_video_views_test)
+set_tests_properties(host_libretro_video_views PROPERTIES PASS_REGULAR_EXPRESSION "video views: all checks passed")
+
 # Per-frame audio buffer (single-sample and batch appends, growth, clear).
 add_executable(host_libretro_audio_test tests/audio_buffer_test.cpp)
 target_link_libraries(host_libretro_audio_test PRIVATE host_libretro)
