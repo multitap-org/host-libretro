@@ -176,7 +176,6 @@ static uint64_t direct_yield(void* link, uint64_t now, uint64_t peer_until)
         return self->allow;
     }
     other->allow = peer_until;
-    self->bound = peer_until > now ? peer_until - now : 0;
     fiber_switch(self->session);
     return self->allow;
 }
@@ -224,7 +223,6 @@ static void direct_reset(LibretroLinkDirect* direct)
 {
     direct->now = 0;
     direct->allow = 0;
-    direct->bound = 0;
     direct->inbox.clear();
 }
 
@@ -556,7 +554,14 @@ static uint64_t RETRO_CALLCONV link_advance(retro_link_port_t* handle, uint64_t 
 
 bool libretro_link_session_has_follower(const LibretroLinkSession* session)
 {
-    return session->follower_running;
+    for (uint32_t console = 1; console < LIBRETRO_LINK_CONSOLES; console++)
+    {
+        if (session->consoles[console].joined)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool libretro_link_session_create(LibretroLinkSession* session)
@@ -670,7 +675,6 @@ bool libretro_link_session_frame_begin(LibretroLinkSession* session, uint32_t co
     // The direct link's frame: the leader's count, which the follower's
     // frame pairs with.
     session->direct[console].frame = console == 0 ? self->frames_started : self->first_frame;
-    self->in_frame = true;
     self->frames_started++;
     tell_change(session);
     return true;
@@ -689,8 +693,6 @@ void libretro_link_session_frame_end(LibretroLinkSession* session, uint32_t cons
     {
         link_bus_frame_end(session->bus, console);
     }
-    self->in_frame = false;
-    self->frames_done++;
     if (console != 0)
     {
         self->first_frame++;   // the next leader frame it pairs with
@@ -868,7 +870,6 @@ void libretro_link_session_leave(LibretroLinkSession* session, uint32_t console)
     }
     self->joined = false;
     self->interface_given = false;
-    self->in_frame = false;
     direct_fresh_pair(session, console);
     session->direct[console].asked = false;
     tell_change(session);
@@ -932,6 +933,7 @@ void libretro_link_session_finish_follower(LibretroLinkSession* session)
         co_delete(session->follower_fiber);
         session->follower_fiber = nullptr;
         session->follower_running = false;
+        session->run = LibretroLinkRun::thread;   // nothing left to switch to
         return;
     }
 #endif

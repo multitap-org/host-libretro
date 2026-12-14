@@ -203,6 +203,9 @@ static void run_linked(FakeCore* follower)
     {
         return;
     }
+    // Not linked until it joins: a follower still loading leaves the
+    // leader's states and rewind alone.
+    check(!libretro_link_session_has_follower(&g_session), "a follower not yet joined doesn't link the leader");
     std::thread thread(follower_thread, follower, console);
     // The leader runs solo while the follower loads, then LINKED_FRAMES
     // frames with it.
@@ -211,6 +214,7 @@ static void run_linked(FakeCore* follower)
         fake_frame(&g_leader);
         std::this_thread::yield();
     }
+    check(libretro_link_session_has_follower(&g_session), "a joined follower links the leader");
     for (uint32_t i = 0; i < LINKED_FRAMES; i++)
     {
         fake_frame(&g_leader);
@@ -218,6 +222,7 @@ static void run_linked(FakeCore* follower)
     // Between leader frames: the follower stands at an edge.
     libretro_link_session_stop_follower(&g_session);
     thread.join();
+    check(!libretro_link_session_has_follower(&g_session), "a follower that left no longer links the leader");
 }
 
 int main()

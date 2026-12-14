@@ -46,7 +46,7 @@
 // consoles take turns on the leader's thread. Each tells the session where it
 // stands at every yield; the session switches to the other only when it is
 // behind what it was allowed, and a console that waits at a frame edge lets
-// the other run up to its own bound past that edge. Messages go straight
+// the other run up to where it stands. Messages go straight
 // into the other's queue. Neither the bus nor its frame calls are used.
 //
 // libretro callbacks carry no context: the interface's functions find their
@@ -92,9 +92,7 @@ struct LibretroLinkConsole
     // Advance one; 255 for "no limit"); 0 when it gave no list.
     uint32_t max_consoles = 0;
     bool     joined = false;            // a follower taking part in the lockstep
-    bool     in_frame = false;
     uint64_t frames_started = 0;        // frames begun since the session was made
-    uint64_t frames_done = 0;           // frames finished
     uint64_t first_frame = 0;           // a follower: the leader frame it runs first
     LibretroLinkPortSeen ports[LIBRETRO_LINK_PORTS_MAX] = {};
 };
@@ -109,7 +107,6 @@ struct LibretroLinkDirect
     bool     asked = false;     // its core took the direct link at load
     uint64_t now = 0;           // where it stood at its last yield (session ticks)
     uint64_t allow = 0;         // how far it may run, as the other last said
-    uint64_t bound = 0;         // how far past itself it last let the other run
     uint64_t frame = 0;         // the session's frame its retro_run covers
     std::deque<std::vector<uint8_t>> inbox;   // from the other console
 };
@@ -162,7 +159,7 @@ struct LibretroLinkSession
     bool direct_wanted = false;
 };
 
-// The bus (two consoles). False if out of memory (logged).
+// The bus (LIBRETRO_LINK_CONSOLES consoles). False if out of memory (logged).
 // (Also readies the direct link's handles.)
 bool libretro_link_session_create(LibretroLinkSession* session);
 // Releases the bus (every advance returns) and frees it. Both hosts must have
@@ -207,8 +204,9 @@ void libretro_link_session_renumbered(LibretroLinkSession* session, uint32_t con
 // After the console's retro_unload_game: its ports leave the bus.
 void libretro_link_session_console_gone(LibretroLinkSession* session, uint32_t console);
 
-// A follower is running (started and not yet finished): the consoles are
-// linked. From the leader's thread.
+// A follower has joined the lockstep (its game loaded) and not left yet: the
+// consoles are linked. One still loading, or one whose core or game failed,
+// doesn't count. From the leader's thread.
 bool libretro_link_session_has_follower(const LibretroLinkSession* session);
 
 // After the console's core was unloaded (retro_deinit): it no longer has the

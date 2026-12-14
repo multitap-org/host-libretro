@@ -139,6 +139,12 @@ bool libretro_host_load_state(LibretroHost* host, uint32_t slot)
         host_log(LogLevel::error, "Savestate: can't load slot %u (nothing running, or no data directory)", slot);
         return false;
     }
+    if (libretro_host_linked(host))
+    {
+        host_log(LogLevel::warning, "Savestate: slot %u not loaded, the console is linked (its peer would be left behind)",
+                 slot);
+        return false;
+    }
     // host_fs_access (save-permission): "empty" only when nothing is there.
     HostFsAccess access = host_fs_access(path);
     if (access == HostFsAccess::missing)
