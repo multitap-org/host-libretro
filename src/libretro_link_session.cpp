@@ -322,17 +322,19 @@ static LibretroLinkPortSeen* port_seen(LibretroLinkConsole* console, uint32_t po
     return nullptr;
 }
 
-// The follower joined: each port it attached is cabled to the leader's port
-// of the same number and protocol. A cable already in is refused by the bus
-// (fine). The bus starts both hearing each other at their next frame edges.
-static void cable_matching(LibretroLinkSession* session)
+// A follower joined: each port it attached is cabled to the leader's port
+// of the same number and protocol, so every follower on a protocol shares the
+// leader's bus (up to the ports' max_ports). A cable already in is refused by
+// the bus (fine). The bus starts them hearing each other at their next frame
+// edges.
+static void cable_matching(LibretroLinkSession* session, uint32_t console)
 {
-    if (session->follower == 0)
+    if (console == 0)
     {
         return;
     }
     LibretroLinkConsole* leader = &session->consoles[0];
-    LibretroLinkConsole* follower = &session->consoles[session->follower];
+    LibretroLinkConsole* follower = &session->consoles[console];
     if (!follower->joined)
     {
         return;
@@ -349,17 +351,45 @@ static void cable_matching(LibretroLinkSession* session)
         {
             continue;
         }
-        if (link_bus_cable(session->bus, 0, ours->port, session->follower, theirs->port))
+        if (link_bus_cable(session->bus, 0, ours->port, console, theirs->port))
         {
             host_log(LogLevel::info, "Link: cable plugged, console 0 port %u to console %u port %u (%s)",
-                     ours->port, session->follower, theirs->port, theirs->protocol_id);
+                     ours->port, console, theirs->port, theirs->protocol_id);
         }
         else
         {
             host_log(LogLevel::warning, "Link: the bus refused the cable from console 0 port %u to console %u port %u",
-                     ours->port, session->follower, theirs->port);
+                     ours->port, console, theirs->port);
         }
     }
+}
+
+// A joined follower hasn't finished the leader's frame `frame` yet.
+static bool follower_behind(const LibretroLinkSession* session, uint64_t frame)
+{
+    for (uint32_t console = 1; console < LIBRETRO_LINK_CONSOLES; console++)
+    {
+        const LibretroLinkConsole* follower = &session->consoles[console];
+        if (follower->joined && follower->first_frame <= frame)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Another follower than `console` is joined (0 = none): the one fibers and
+// the direct link pair with.
+static uint32_t other_joined(const LibretroLinkSession* session, uint32_t console)
+{
+    for (uint32_t other = 1; other < LIBRETRO_LINK_CONSOLES; other++)
+    {
+        if (other != console && session->consoles[other].joined)
+        {
+            return other;
+        }
+    }
+    return 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -407,7 +437,14 @@ static retro_link_port_t* RETRO_CALLCONV link_attach(unsigned port, const char* 
     }
     host_log(LogLevel::info, "Link: console %u attached port %u (%s, %llu Hz)", console, port,
              protocol_id != nullptr ? protocol_id : "(null)", static_cast<unsigned long long>(clock_rate));
-    cable_matching(session);
+    // The leader's new port takes every joined follower's; a follower's, the leader's.
+    for (uint32_t other = 1; other < LIBRETRO_LINK_CONSOLES; other++)
+    {
+        if ((console == 0 || other == console) && session->consoles[other].joined)
+        {
+            cable_matching(session, other);
+        }
+    }
     tell_change(session);
     return handle;
 }
@@ -658,12 +695,12 @@ bool libretro_link_session_frame_begin(LibretroLinkSession* session, uint32_t co
     {
         // The follower's frame k waits for the leader's frame k to start.
         // self->first_frame is the leader frame this one pairs with.
-        while (!session->stop_follower && !session->released &&
+        while (!session->stop_follower && !self->stop && !session->released &&
                session->consoles[0].frames_started <= self->first_frame)
         {
             wait_for_change(session, &guard);
         }
-        if (session->stop_follower || session->released)
+        if (session->stop_follower || self->stop || session->released)
         {
             return false;
         }
@@ -711,12 +748,11 @@ void libretro_link_session_frame_end(LibretroLinkSession* session, uint32_t cons
         guard.lock();
     }
 #endif
-    // The leader's frame f ends once the follower has finished its frame f
-    // too (first_frame moved past f), so both stand at an edge when the
-    // step ends.
+    // The leader's frame f ends once every follower has finished its frame f
+    // too (first_frame moved past f), so all stand at an edge when the step
+    // ends.
     uint64_t frame = self->frames_started - 1;
-    LibretroLinkConsole* follower = &session->consoles[session->follower];
-    while (!session->released && session->follower != 0 && follower->joined && follower->first_frame <= frame)
+    while (!session->released && follower_behind(session, frame))
     {
         wait_for_change(session, &guard);
     }
@@ -814,7 +850,11 @@ uint32_t libretro_link_session_new_follower(LibretroLinkSession* session)
 {
     session_lock(session);
     std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
-    if (session->bus == nullptr || session->follower != 0 || session->next_console >= LIBRETRO_LINK_CONSOLES)
+    // Several followers only on threads: fibers and the direct link pair
+    // the leader with one.
+    bool one_only = session->direct_wanted || session->run == LibretroLinkRun::fiber;
+    if (session->bus == nullptr || (one_only && session->follower != 0) ||
+        session->next_console >= LIBRETRO_LINK_CONSOLES)
     {
         return 0;
     }
@@ -845,7 +885,7 @@ void libretro_link_session_join(LibretroLinkSession* session, uint32_t console)
     self->joined = true;
     session->follower = console;
     direct_fresh_pair(session, console);
-    cable_matching(session);
+    cable_matching(session, console);
     host_log(LogLevel::info, "Link: console %u joined at the leader's frame %llu", console,
              static_cast<unsigned long long>(self->first_frame));
     tell_change(session);
@@ -864,11 +904,11 @@ void libretro_link_session_leave(LibretroLinkSession* session, uint32_t console)
     session_lock(session);
     std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
     LibretroLinkConsole* self = &session->consoles[console];
+    self->joined = false;
     if (session->follower == console)
     {
-        session->follower = 0;
+        session->follower = other_joined(session, console);
     }
-    self->joined = false;
     self->interface_given = false;
     direct_fresh_pair(session, console);
     session->direct[console].asked = false;
@@ -939,6 +979,40 @@ void libretro_link_session_finish_follower(LibretroLinkSession* session)
 #endif
     session->follower_thread.join();
     session->follower_running = false;
+}
+
+bool libretro_link_session_start_console(LibretroLinkSession* session, uint32_t console, void (*entry)(void* user),
+                                         void* user)
+{
+    if (console == 0 || console >= LIBRETRO_LINK_CONSOLES || session->threads[console].joinable())
+    {
+        host_log(LogLevel::error, "Link: console %u can't start (out of range, or already running)", console);
+        return false;
+    }
+    session->threads[console] = std::thread(entry, user);
+    return true;
+}
+
+void libretro_link_session_stop_console(LibretroLinkSession* session, uint32_t console)
+{
+    if (console == 0 || console >= LIBRETRO_LINK_CONSOLES)
+    {
+        return;
+    }
+    session_lock(session);
+    std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
+    session->consoles[console].stop = true;
+    tell_change(session);
+}
+
+void libretro_link_session_finish_console(LibretroLinkSession* session, uint32_t console)
+{
+    if (console == 0 || console >= LIBRETRO_LINK_CONSOLES || !session->threads[console].joinable())
+    {
+        return;
+    }
+    libretro_link_session_stop_console(session, console);
+    session->threads[console].join();
 }
 
 bool libretro_link_session_direct(LibretroLinkSession* session, uint32_t console, retro_ext_direct_link* link)
