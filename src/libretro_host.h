@@ -232,7 +232,8 @@ struct LibretroHost
 
     // The core's subsystems (libretro_subsystem.h), from SET_SUBSYSTEM_INFO.
     LibretroSubsystems subsystems;
-    unsigned          port_devices[LIBRETRO_MAX_PORTS] = {RETRO_DEVICE_JOYPAD, RETRO_DEVICE_JOYPAD,
+    unsigned          port_devices[LIBRETRO_MAX_PORTS] = {RETRO_DEVICE_JOYPAD, RETRO_DEVICE_JOYPAD, RETRO_DEVICE_JOYPAD,
+                                                          RETRO_DEVICE_JOYPAD, RETRO_DEVICE_JOYPAD, RETRO_DEVICE_JOYPAD,
                                                           RETRO_DEVICE_JOYPAD, RETRO_DEVICE_JOYPAD};
 
     // Rumble the core asked for (GET_RUMBLE_INTERFACE), per port: strong and
