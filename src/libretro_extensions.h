@@ -50,12 +50,11 @@
  *
  * Direct link (EXPERIMENT, feature-link-cable-direct, Andrés 2026-12-08): two
  * consoles of one core in one process joined without the link bus. The
- * frontend runs both on one OS thread, each on a cothread of its own, and a
+ * frontend runs one console at a time (each on a thread of its own), and a
  * console hands the turn to the other with `yield`: a message sent is in the
  * peer's queue at once, and a console that starts a transfer can have the
  * peer run up to that very tick first. A frontend that answers false (another
- * frontend, or piccolo where it has no cothreads: the browser) leaves the core
- * on the link interface (env 109) as before.
+ * frontend) leaves the core on the link interface (env 109) as before.
  *
  *   at load:  struct retro_ext_direct_link link = { "gb-sio" };
  *             direct = environ_cb(RETRO_ENVIRONMENT_EXT_GET_DIRECT_LINK, &link);
@@ -119,7 +118,7 @@ struct retro_ext_text_input
 
 
 /* The direct link (RETRO_ENVIRONMENT_EXT_GET_DIRECT_LINK). Every function is
- * called from inside retro_run, on the console's own cothread. */
+ * called from inside retro_run, on the console's own thread, on its turn. */
 struct retro_ext_direct_link
 {
     const char *protocol;   /* the core's: "gb-sio" (both consoles run the same core) */

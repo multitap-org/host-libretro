@@ -121,10 +121,6 @@ add_executable(host_libretro_link_session_test tests/link_session_test.cpp)
 target_link_libraries(host_libretro_link_session_test PRIVATE host_libretro)
 target_include_directories(host_libretro_link_session_test PRIVATE src)
 multitap_set_project_flags(host_libretro_link_session_test)
-if(TARGET host_libretro_libco)
-    # Fibers built: the test runs a follower on one too.
-    target_compile_definitions(host_libretro_link_session_test PRIVATE HOST_LIBRETRO_FIBERS_TEST=1)
-endif()
 add_test(NAME host_libretro_link_session COMMAND host_libretro_link_session_test)
 set_tests_properties(host_libretro_link_session PROPERTIES
     PASS_REGULAR_EXPRESSION "link session: all checks passed"

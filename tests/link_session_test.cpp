@@ -10,8 +10,8 @@
 //     can join after it, on the same console number (cabled again), more
 //     times than the session has consoles;
 //   - two followers run at once, each in step with the leader;
-//   - a follower on a fiber runs in step too, and no second one is given a
-//     console beside it.
+//   - a follower taking turns runs in step too, no second one is given a
+//     console beside it, and followers on threads link again after it.
 //
 // Usage: host_libretro_link_session_test
 // Exit code 0 = all checks passed. Each failure is printed.
@@ -257,8 +257,8 @@ static bool run_linked(FakeCore* const* followers, uint32_t count, LibretroLinkR
             return false;
         }
     }
-    // The leader runs solo while the followers load (a fiber loads inside
-    // the leader's frame end), then LINKED_FRAMES frames with them.
+    // The leader runs solo while the followers load (one taking turns loads
+    // inside the leader's frame end), then LINKED_FRAMES frames with them.
     for (uint32_t i = 0; i < count; i++)
     {
         while (!followers[i]->ready)
@@ -384,28 +384,6 @@ int main()
         check_in_step(&g_follower, "after turns, a follower on a thread ran in step");
         check_in_step(&g_second_follower, "after turns, two followers on threads at once");
     }
-
-#if HOST_LIBRETRO_FIBERS_TEST
-    // A follower on a fiber of this thread: in step too, and alone.
-    fake_reset(&g_third_follower);
-    uint32_t fiber_console = libretro_link_session_new_follower(&g_session);
-    FollowerRun fiber_run = {&g_third_follower, fiber_console};
-    check(libretro_link_session_start_console(&g_session, fiber_console, LibretroLinkRun::fiber, follower_entry,
-                                              &fiber_run),
-          "a follower starts on a fiber");
-    check(libretro_link_session_new_follower(&g_session) == 0, "no second console beside a fiber");
-    while (!g_third_follower.ready)
-    {
-        fake_frame(&g_leader);
-    }
-    for (uint32_t i = 0; i < LINKED_FRAMES; i++)
-    {
-        fake_frame(&g_leader);
-    }
-    libretro_link_session_finish_console(&g_session, fiber_console);
-    check(g_session.run == LibretroLinkRun::thread, "after the fiber, followers run on threads again");
-    check_in_step(&g_third_follower, "the fiber follower ran in step");
-#endif
 
     // Alone again: the leader runs free.
     uint64_t unbounded = g_leader.unbounded_grants;
