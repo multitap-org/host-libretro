@@ -356,6 +356,35 @@ int main()
     check(libretro_link_session_new_follower(&g_session) == unused, "a console never started is freed");
     libretro_link_session_finish_console(&g_session, unused);
 
+    // A follower taking turns with this thread on a thread of its own: in
+    // step too, and alone; after it, followers on plain threads link again
+    // (one_only and run went back).
+    fake_reset(&g_third_follower);
+    uint32_t turns_console = libretro_link_session_new_follower(&g_session);
+    FollowerRun turns_run = {&g_third_follower, turns_console};
+    check(libretro_link_session_start_console(&g_session, turns_console, LibretroLinkRun::turns, follower_entry,
+                                              &turns_run),
+          "a follower starts taking turns");
+    check(libretro_link_session_new_follower(&g_session) == 0, "no second console beside one taking turns");
+    while (!g_third_follower.ready)
+    {
+        fake_frame(&g_leader);
+    }
+    for (uint32_t i = 0; i < LINKED_FRAMES; i++)
+    {
+        fake_frame(&g_leader);
+    }
+    libretro_link_session_finish_console(&g_session, turns_console);
+    check(g_session.run == LibretroLinkRun::thread, "after turns, followers run on threads again");
+    check_in_step(&g_third_follower, "the follower taking turns ran in step");
+    fake_reset(&g_follower);
+    fake_reset(&g_second_follower);
+    if (run_linked(two, 2, LibretroLinkRun::thread, consoles))
+    {
+        check_in_step(&g_follower, "after turns, a follower on a thread ran in step");
+        check_in_step(&g_second_follower, "after turns, two followers on threads at once");
+    }
+
 #if HOST_LIBRETRO_FIBERS_TEST
     // A follower on a fiber of this thread: in step too, and alone.
     fake_reset(&g_third_follower);

@@ -716,8 +716,8 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
 
         case RETRO_ENVIRONMENT_EXT_GET_DIRECT_LINK:
         {
-            // Only a host in a link session, and only with fibers
-            // (libretro_link_session.h); false leaves the core on env 109.
+            // Only a host in a link session (libretro_link_session.h); false
+            // leaves the core on env 109.
             if (host->link == nullptr)
             {
                 std::snprintf(note, note_size, "no link session");
@@ -729,7 +729,7 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
             }
             if (!libretro_link_session_direct(host->link, host->link_console, static_cast<retro_ext_direct_link*>(data)))
             {
-                std::snprintf(note, note_size, "no fibers in this build");
+                std::snprintf(note, note_size, "not a console of the session");
                 return EnvironmentResult::not_supported;
             }
             std::snprintf(note, note_size, "console %u", host->link_console);

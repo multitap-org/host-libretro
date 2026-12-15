@@ -1,12 +1,14 @@
 // Development tool (link-poc): two consoles of one core and game joined by
 // the link cable, headless. The leader runs on this thread, the follower on
-// a std::thread of its own (or, with --fibers, on a fiber of this thread),
+// a std::thread of its own (or, with --fibers, on a fiber of this thread;
+// with --turns, on a thread taking turns with this one),
 // both through LibretroHost and the link session
 // (libretro_link_session.h), as piccolo's TOOLS > SECOND CONSOLE runs them.
 // The follower loads a real copy of the core file (two dlopens of one file
 // would share the core's globals).
 //
-// Usage: libretro_link_pair <core> <content> [frames] [--leader-start | --follower-start] [--fibers] [--consoles N]
+// Usage: libretro_link_pair <core> <content> [frames] [--leader-start | --follower-start] [--fibers | --turns] [--consoles N]
+//   --turns: also a core on the direct link (else on a fiber, as piccolo runs it).
 //   --consoles N: N consoles in all, 2 to 4 (3 and 4: every follower on a thread of its own).
 //   --follower-start (default): the follower's START is held all along,
 //   --leader-start: the leader's (with cores/smoke/gb_link.asm, the console
@@ -94,7 +96,7 @@ int main(int argc, char** argv)
 {
     if (argc < 3)
     {
-        std::printf("usage: libretro_link_pair <core> <content> [frames] [--leader-start | --follower-start] [--fibers] "
+        std::printf("usage: libretro_link_pair <core> <content> [frames] [--leader-start | --follower-start] [--fibers | --turns] "
                     "[--consoles N]\n");
         return 2;
     }
@@ -109,6 +111,10 @@ int main(int argc, char** argv)
         if (std::strcmp(argv[i], "--fibers") == 0)
         {
             run = LibretroLinkRun::fiber;
+        }
+        else if (std::strcmp(argv[i], "--turns") == 0)
+        {
+            run = LibretroLinkRun::turns;
         }
         else if (std::strcmp(argv[i], "--consoles") == 0 && i + 1 < argc)
         {
@@ -133,7 +139,7 @@ int main(int argc, char** argv)
         return 2;
     }
     uint32_t follower_count = consoles - 1;
-    if (follower_count > 1 && run == LibretroLinkRun::fiber)
+    if (follower_count > 1 && run != LibretroLinkRun::thread)
     {
         std::printf("FAIL several followers run on threads only\n");
         return 2;
@@ -187,10 +193,11 @@ int main(int argc, char** argv)
             return 1;
         }
     }
-    // A core on the direct link runs its follower on a fiber, as piccolo does.
-    if (libretro_link_session_follower_run(&session) == LibretroLinkRun::fiber)
+    // A core on the direct link takes turns (on a fiber, as piccolo runs it,
+    // unless --turns).
+    if (run != LibretroLinkRun::turns && libretro_link_session_follower_run(&session) != LibretroLinkRun::thread)
     {
-        run = LibretroLinkRun::fiber;
+        run = libretro_link_session_follower_run(&session);
     }
     bool started = true;
     for (uint32_t i = 0; i < follower_count && started; i++)
@@ -219,8 +226,9 @@ int main(int argc, char** argv)
     {
         libretro_link_session_finish_console(&session, followers[i].console);
     }
-    std::printf("run: %u consoles, %s, %.3f ms a frame (with the followers' start)\n", consoles,
-                run == LibretroLinkRun::fiber ? (session.direct_wanted ? "fiber, direct link" : "fiber") : "thread",
+    const char* run_name = run == LibretroLinkRun::fiber ? "fiber" : run == LibretroLinkRun::turns ? "turns" : "thread";
+    std::printf("run: %u consoles, %s%s, %.3f ms a frame (with the followers' start)\n", consoles, run_name,
+                session.direct_wanted ? ", direct link" : "",
                 frames > 0 ? elapsed_ms / frames : 0.0);
 
     std::printf("frames: leader %u, followers", frames);
