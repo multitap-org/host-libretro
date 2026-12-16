@@ -834,6 +834,19 @@ LibretroLinkLeaderInfo libretro_link_session_leader_info(LibretroLinkSession* se
     return info;
 }
 
+void libretro_link_session_link_wanted(LibretroLinkSession* session, uint32_t console)
+{
+    if (console == 0)
+    {
+        session->wanted.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+uint64_t libretro_link_session_wanted(const LibretroLinkSession* session)
+{
+    return session->wanted.load(std::memory_order_relaxed);
+}
+
 void libretro_link_session_renumbered(LibretroLinkSession* session, uint32_t console)
 {
     if (session->bus == nullptr)

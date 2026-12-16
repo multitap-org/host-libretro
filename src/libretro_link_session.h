@@ -170,6 +170,10 @@ struct LibretroLinkSession
     // leader's core took it, so followers start taking turns.
     LibretroLinkDirect direct[LIBRETRO_LINK_CONSOLES] = {};
     bool direct_wanted = false;
+
+    // EXT_LINK_WANTED from the leader's core: the game tried the cable with
+    // nobody on it (libretro_link_session_wanted).
+    std::atomic<uint64_t> wanted{0};
 };
 
 // The bus (LIBRETRO_LINK_CONSOLES consoles). False if out of memory (logged).
@@ -214,6 +218,14 @@ struct LibretroLinkLeaderInfo
     char     protocol_id[LIBRETRO_LINK_PROTOCOL_MAX] = {};
 };
 LibretroLinkLeaderInfo libretro_link_session_leader_info(LibretroLinkSession* session);
+
+// The leader's core said the game tried the cable with nobody on it
+// (RETRO_ENVIRONMENT_EXT_LINK_WANTED). Called from the environment callback;
+// a follower's call is ignored (only the game asks for more consoles).
+void libretro_link_session_link_wanted(LibretroLinkSession* session, uint32_t console);
+// How many times it did, since the session was made: the frontend compares
+// with what it saw last. Any thread.
+uint64_t libretro_link_session_wanted(const LibretroLinkSession* session);
 
 // After the console's retro_unserialize or retro_reset (at a frame edge):
 // its ticks may have jumped, and the bus pairs them with the timeline again.

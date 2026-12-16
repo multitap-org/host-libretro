@@ -62,7 +62,18 @@
  *             clock the protocol names; run to its end, yielding as you go,
  *             and yield(end, end) before returning, so the peer reaches the
  *             edge too. Ticks are the session's: both consoles count from the
- *             same frame. */
+ *             same frame.
+ *
+ * Link wanted (EXPERIMENT, feature-link-request, Andrés 2026-12-16): the game
+ * tried the link cable and nobody is on it. A link core calls it where it
+ * gives up on a transfer for lack of a peer: a transfer the game started on
+ * its own clock (a Game Boy's internal clock, a Game Boy Advance's master),
+ * not one armed and waiting for a peer's clock. The frontend may offer to
+ * plug more consoles in (piccolo's HOLD START card). As often as it happens:
+ * the frontend counts, the core keeps no state.
+ *
+ *   retro_run: if no peer: environ_cb(RETRO_ENVIRONMENT_EXT_LINK_WANTED, "gba-sio");
+ */
 
 #include "libretro.h"
 
@@ -85,7 +96,12 @@ enum
      * the rest. Returns true when the frontend joins this console directly.
      * (0x4D04-05 are the port adapters' and 0x4D06 load progress's, on their
      * own branches: design-notes, "libretro extensions".) */
-    RETRO_ENVIRONMENT_EXT_GET_DIRECT_LINK = RETRO_ENVIRONMENT_PRIVATE | 0x4D07
+    RETRO_ENVIRONMENT_EXT_GET_DIRECT_LINK = RETRO_ENVIRONMENT_PRIVATE | 0x4D07,
+
+    /* const char *: the protocol of the port the game tried ("gb-sio"), or
+     * NULL. The game started a link transfer and no peer is on the cable.
+     * Returns true when the frontend heard it; false changes nothing. */
+    RETRO_ENVIRONMENT_EXT_LINK_WANTED = RETRO_ENVIRONMENT_PRIVATE | 0x4D08
 };
 
 enum retro_ext_text_input_mode

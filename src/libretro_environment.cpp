@@ -720,6 +720,20 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
 
         // --- Multitap's own (libretro_extensions.h) ---------------------------
 
+        case RETRO_ENVIRONMENT_EXT_LINK_WANTED:
+        {
+            // The game tried the cable with nobody on it: counted for the
+            // frontend (libretro_link_session_wanted). Only in a link session.
+            if (host->link == nullptr)
+            {
+                std::snprintf(note, note_size, "no link session");
+                return EnvironmentResult::not_supported;
+            }
+            libretro_link_session_link_wanted(host->link, host->link_console);
+            std::snprintf(note, note_size, "console %u", host->link_console);
+            return EnvironmentResult::handled;
+        }
+
         case RETRO_ENVIRONMENT_EXT_GET_DIRECT_LINK:
         {
             // Only a host in a link session (libretro_link_session.h); false
@@ -795,6 +809,10 @@ static const char* command_name(uint32_t command)
     if (command == RETRO_ENVIRONMENT_EXT_GET_DIRECT_LINK)
     {
         return "EXT_GET_DIRECT_LINK";
+    }
+    if (command == RETRO_ENVIRONMENT_EXT_LINK_WANTED)
+    {
+        return "EXT_LINK_WANTED";
     }
     if (command == RETRO_ENVIRONMENT_EXT_SET_TEXT_INPUT)
     {
