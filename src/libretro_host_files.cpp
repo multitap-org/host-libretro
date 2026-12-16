@@ -33,15 +33,24 @@ bool libretro_core_short_name(const char* core_path, char* out, size_t out_size)
     return true;
 }
 
-// <directory>/<core>/<name><extension>. False if `directory` is empty or the
-// path doesn't fit.
+// <directory>/<core>/<name><extension>, <core> being files_core_name when
+// given. False if `directory` is empty or the path doesn't fit.
 static bool core_file_path(const LibretroHost* host, const char* directory, const char* name, const char* extension,
                            char* out, size_t out_size)
 {
-    char core_name[256] = {};
-    if (directory[0] == '\0' || name[0] == '\0' || !libretro_core_short_name(host->core_path, core_name, sizeof(core_name)))
+    char short_name[256] = {};
+    if (directory[0] == '\0' || name[0] == '\0')
     {
         return false;
+    }
+    const char* core_name = host->files_core_name;
+    if (core_name[0] == '\0')
+    {
+        if (!libretro_core_short_name(host->core_path, short_name, sizeof(short_name)))
+        {
+            return false;
+        }
+        core_name = short_name;
     }
     int written = std::snprintf(out, out_size, "%s/%s/%s%s", directory, core_name, name, extension);
     return written > 0 && static_cast<size_t>(written) < out_size;

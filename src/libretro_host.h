@@ -78,6 +78,10 @@ struct LibretroHostConfig
     // (save_directory above is what the core is told for its OWN files.)
     const char* saves_directory  = "";
     const char* states_directory = "";
+    // The <core> in those paths. Empty = the core file's own short name; a
+    // renamed copy of a core (a link cable console's) gives the original's,
+    // so its files are named as the game's are with the core itself.
+    const char* files_core_name = "";
 
     // Highest core options version we tell the core about (GET_CORE_OPTIONS_VERSION):
     // 2 = v2, 1 = v1, 0 = don't answer at all, like a frontend from before
@@ -173,6 +177,7 @@ struct LibretroHost
     char save_directory[LIBRETRO_PATH_MAX]   = {};
     char saves_directory[LIBRETRO_PATH_MAX]  = {};
     char states_directory[LIBRETRO_PATH_MAX] = {};
+    char files_core_name[LIBRETRO_PATH_MAX]  = {};   // LibretroHostConfig::files_core_name
     char content_path[LIBRETRO_PATH_MAX]     = {};
 
     // Content loaded into memory (when the core doesn't need a path).
