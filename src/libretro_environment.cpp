@@ -27,10 +27,16 @@ static void RETRO_CALLCONV core_log(enum retro_log_level level, const char* form
         case RETRO_LOG_ERROR: our_level = LogLevel::error;   break;
         default:              our_level = LogLevel::info;    break;
     }
+    // The cores' own floor (host_log_set_core_min_level: piccolo's CORE LOG
+    // LEVEL), before anything is formatted: some cores log every frame.
+    if (!host_log_core_passes(our_level))
+    {
+        return;
+    }
 
     va_list args;
     va_start(args, format);
-    host_log_va(our_level, "[core] ", format, args);
+    host_log_core_va(our_level, format, args);
     va_end(args);
 }
 
