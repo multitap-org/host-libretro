@@ -70,7 +70,10 @@
  * its own clock (a Game Boy's internal clock, a Game Boy Advance's master),
  * not one armed and waiting for a peer's clock. The frontend may offer to
  * plug more consoles in (piccolo's HOLD START card). As often as it happens:
- * the frontend counts, the core keeps no state.
+ * the frontend counts, the core keeps no state. A GBA game alone in
+ * multiplayer mode counts too (it switches to it, writes SIOCNT in it, or a
+ * state loads in it). Calls from frames or loads run again (run-ahead,
+ * rollback: hidden, or a savestate context other than NORMAL) aren't counted.
  *
  *   retro_run: if no peer: environ_cb(RETRO_ENVIRONMENT_EXT_LINK_WANTED, "gba-sio");
  */

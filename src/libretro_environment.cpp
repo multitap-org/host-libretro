@@ -729,6 +729,14 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
                 std::snprintf(note, note_size, "no link session");
                 return EnvironmentResult::not_supported;
             }
+            // Run-ahead's and rollback's frames and loads aren't the game
+            // asking: what they run again was already counted (a state
+            // loaded there would ask every frame).
+            if (host->hidden || host->savestate_context != RETRO_SAVESTATE_CONTEXT_NORMAL)
+            {
+                std::snprintf(note, note_size, "console %u, not counted (run again)", host->link_console);
+                return EnvironmentResult::handled;
+            }
             libretro_link_session_link_wanted(host->link, host->link_console);
             std::snprintf(note, note_size, "console %u", host->link_console);
             return EnvironmentResult::handled;
