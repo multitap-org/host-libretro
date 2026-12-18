@@ -187,6 +187,10 @@ int main(int argc, char** argv)
     const char* text_answer = nullptr;   // --text-answer: what a TEXT request gets
     bool text_cancel = false;
 
+    // The core's own lines are what this tool shows (and its tests read):
+    // none held back by the cores' floor, only by the log's own level.
+    host_log_set_core_min_level(LogLevel::debug, false);
+
     for (int i = 1; i < argc; i++)
     {
         const char* argument = argv[i];
