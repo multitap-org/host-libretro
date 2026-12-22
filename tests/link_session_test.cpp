@@ -26,6 +26,7 @@
 #include "libretro_host.h"
 #include "libretro_host_internal.h"
 #include "libretro_link_session.h"
+#include "test_check.h"
 
 constexpr uint64_t SPAN = 1000;           // ticks per retro_run
 constexpr uint64_t HORIZON = 64;          // promise ahead of the local tick
@@ -33,17 +34,6 @@ constexpr uint64_t STEP = 7;              // ticks an "instruction" takes
 constexpr uint64_t CLOCK_RATE = 60000;    // SPAN ticks = one frame at 60 Hz
 constexpr uint32_t LEADER_SOLO_FRAMES = 10;
 constexpr uint32_t LINKED_FRAMES = 200;
-
-static int g_failures = 0;
-
-static void check(bool condition, const char* what)
-{
-    if (!condition)
-    {
-        std::printf("FAIL %s\n", what);
-        g_failures++;
-    }
-}
 
 // What one fake core keeps.
 struct FakeCore
@@ -210,7 +200,7 @@ static void follower_entry(void* user)
     if (!fake_load(core, console))
     {
         std::printf("FAIL the follower could not load\n");
-        g_failures++;
+        g_test_failures++;
         libretro_link_session_leave(&g_session, console);
         core->ready = true;
         return;
@@ -294,7 +284,7 @@ static void check_in_step(const FakeCore* follower, const char* what)
                     static_cast<unsigned>(g_leader.frames - follower->joined_at),
                     static_cast<unsigned long long>(follower->received),
                     static_cast<unsigned long long>(follower->late));
-        g_failures++;
+        g_test_failures++;
     }
 }
 
@@ -401,10 +391,5 @@ int main()
 
     libretro_link_session_console_gone(&g_session, 0);
     libretro_link_session_destroy(&g_session);
-    if (g_failures == 0)
-    {
-        std::printf("link session: all checks passed\n");
-        return 0;
-    }
-    return 1;
+    return test_result("link session");
 }

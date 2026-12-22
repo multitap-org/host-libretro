@@ -5,22 +5,10 @@
 //
 // Exit code 0 = all checks passed. Each failure is printed.
 
-#include <cstdio>
-
 #include "dynamic_library.h"
 #include "libretro_host.h"
 #include "libretro_linked_core.h"
-
-static int g_failures = 0;
-
-static void check(bool condition, const char* what)
-{
-    if (!condition)
-    {
-        std::printf("FAIL %s\n", what);
-        g_failures++;
-    }
-}
+#include "test_check.h"
 
 int main()
 {
@@ -53,10 +41,5 @@ int main()
     DynamicLibrary other = {};
     check(!dynamic_library_open(&other, "/no/such/folder/other_libretro.so"), "another file name isn't linked");
 
-    if (g_failures == 0)
-    {
-        std::printf("linked core: all checks passed\n");
-        return 0;
-    }
-    return 1;
+    return test_result("linked core");
 }

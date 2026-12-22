@@ -9,17 +9,7 @@
 #include <vector>
 
 #include "libretro_audio.h"
-
-static int g_failures = 0;
-
-static void check(bool condition, const char* what)
-{
-    if (!condition)
-    {
-        std::printf("FAIL %s\n", what);
-        g_failures++;
-    }
-}
+#include "test_check.h"
 
 // The value a test writes for stereo frame `index`, channel 0 = left, 1 = right.
 // Distinct per frame and channel, and uses negative numbers too.
@@ -118,11 +108,5 @@ int main()
     libretro_audio_free(&buffer);
     check(buffer.samples == nullptr && buffer.frames == 0 && buffer.capacity_frames == 0, "free resets");
 
-    if (g_failures == 0)
-    {
-        std::printf("audio buffer: all checks passed\n");
-        return 0;
-    }
-    std::printf("audio buffer: %d check(s) failed\n", g_failures);
-    return 1;
+    return test_result("audio buffer");
 }

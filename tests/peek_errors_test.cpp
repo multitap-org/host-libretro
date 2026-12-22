@@ -13,17 +13,7 @@
 #include <string>
 
 #include "libretro_host.h"
-
-static int g_failures = 0;
-
-static void check(bool condition, const char* what)
-{
-    if (!condition)
-    {
-        std::printf("FAIL %s\n", what);
-        g_failures++;
-    }
-}
+#include "test_check.h"
 
 // Peeks `path` and checks the result, the code and that `error` is set with it.
 static void check_peek(const char* path, LibretroCoreError expected, const char* what)
@@ -80,11 +70,5 @@ int main(int argc, char** argv)
     check_peek(long_path.c_str(), LibretroCoreError::path_too_long, "a path too long");
     check_keys();
 
-    if (g_failures == 0)
-    {
-        std::printf("peek errors: all checks passed\n");
-        return 0;
-    }
-    std::printf("peek errors: %d check(s) failed\n", g_failures);
-    return 1;
+    return test_result("peek errors");
 }

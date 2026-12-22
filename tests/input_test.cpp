@@ -15,17 +15,7 @@
 
 #include "libretro_host.h"
 #include "libretro_input.h"
-
-static int g_failures = 0;
-
-static void check(bool condition, const char* what)
-{
-    if (!condition)
-    {
-        std::printf("FAIL %s\n", what);
-        g_failures++;
-    }
-}
+#include "test_check.h"
 
 static bool text_is(const char* text, const char* expected)
 {
@@ -177,13 +167,7 @@ int main(int argc, char** argv)
     else
     {
         std::printf("FAIL no test core given\n");
-        g_failures++;
+        g_test_failures++;
     }
-    if (g_failures == 0)
-    {
-        std::printf("input: all checks passed\n");
-        return 0;
-    }
-    std::printf("input: %d check(s) failed\n", g_failures);
-    return 1;
+    return test_result("input");
 }

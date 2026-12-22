@@ -5,20 +5,9 @@
 // Exit code 0 = all checks passed. Each failure is printed.
 
 #include <cmath>
-#include <cstdio>
 
 #include "libretro_video.h"
-
-static int g_failures = 0;
-
-static void check(bool condition, const char* what)
-{
-    if (!condition)
-    {
-        std::printf("FAIL %s\n", what);
-        g_failures++;
-    }
-}
+#include "test_check.h"
 
 // A DS's two screens stacked at 2x: TOP 0,0 and BOTTOM 0,384, 512 x 384 each.
 static void ds(retro_video_view* views)
@@ -83,11 +72,5 @@ int main()
     char why[128] = {};
     check(!libretro_video_views_check(&none, &out, why, sizeof(why)), "views missing for a count above 0");
 
-    if (g_failures > 0)
-    {
-        std::printf("video views: %d checks failed\n", g_failures);
-        return 1;
-    }
-    std::printf("video views: all checks passed\n");
-    return 0;
+    return test_result("video views");
 }

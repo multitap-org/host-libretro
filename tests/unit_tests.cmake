@@ -4,7 +4,7 @@
 
 # Savestates in memory, hidden frames, quirks, savestate context.
 add_executable(host_libretro_state_memory_test tests/state_memory_test.cpp)
-target_link_libraries(host_libretro_state_memory_test PRIVATE host_libretro)
+target_link_libraries(host_libretro_state_memory_test PRIVATE host_test host_libretro)
 multitap_set_project_flags(host_libretro_state_memory_test)
 add_test(NAME host_libretro_state_memory
          COMMAND host_libretro_state_memory_test $<TARGET_FILE:test_core>)
@@ -16,7 +16,7 @@ set_tests_properties(host_libretro_state_memory PROPERTIES
 # cut at a UTF-8 character. POSIX only (stderr is redirected with dup2).
 if(NOT WIN32)
     add_executable(host_libretro_callbacks_test tests/callbacks_test.cpp)
-    target_link_libraries(host_libretro_callbacks_test PRIVATE host_libretro)
+    target_link_libraries(host_libretro_callbacks_test PRIVATE host_test host_libretro)
     target_include_directories(host_libretro_callbacks_test PRIVATE src)
     multitap_set_project_flags(host_libretro_callbacks_test)
     add_test(NAME host_libretro_callbacks
@@ -31,7 +31,7 @@ endif()
 # new game or an empty slot, and is never written over. POSIX only (chmod).
 if(NOT WIN32)
     add_executable(host_libretro_save_permission_test tests/save_permission_test.cpp)
-    target_link_libraries(host_libretro_save_permission_test PRIVATE host_libretro)
+    target_link_libraries(host_libretro_save_permission_test PRIVATE host_test host_libretro)
     multitap_set_project_flags(host_libretro_save_permission_test)
     add_test(NAME host_libretro_save_permission
              COMMAND host_libretro_save_permission_test $<TARGET_FILE:test_core>
@@ -43,7 +43,7 @@ endif()
 
 # The test core linked into the program: loaded, peeked and run by file name.
 add_executable(host_libretro_linked_core_test tests/linked_core_test.cpp tests/test_core.cpp)
-target_link_libraries(host_libretro_linked_core_test PRIVATE host_libretro_linked)
+target_link_libraries(host_libretro_linked_core_test PRIVATE host_test host_libretro_linked)
 target_include_directories(host_libretro_linked_core_test PRIVATE src)
 multitap_set_project_flags(host_libretro_linked_core_test)
 add_test(NAME host_libretro_linked_core COMMAND host_libretro_linked_core_test)
@@ -53,7 +53,7 @@ set_tests_properties(host_libretro_linked_core PROPERTIES
 
 # A loaded core must not be peeked, whatever the path spelling (symlink, "//").
 add_executable(host_libretro_peek_loaded_test tests/peek_loaded_test.cpp)
-target_link_libraries(host_libretro_peek_loaded_test PRIVATE host_libretro)
+target_link_libraries(host_libretro_peek_loaded_test PRIVATE host_test host_libretro)
 multitap_set_project_flags(host_libretro_peek_loaded_test)
 set(TEST_CORE_LINK "${CMAKE_CURRENT_BINARY_DIR}/test_core_link_libretro${CMAKE_SHARED_MODULE_SUFFIX}")
 add_custom_command(TARGET test_core POST_BUILD
@@ -69,7 +69,7 @@ set_tests_properties(host_libretro_peek_loaded PROPERTIES
 # Why a peek failed, as a code (LibretroCoreError): each failure the tests can
 # produce, and the keys apps translate.
 add_executable(host_libretro_peek_errors_test tests/peek_errors_test.cpp)
-target_link_libraries(host_libretro_peek_errors_test PRIVATE host_libretro)
+target_link_libraries(host_libretro_peek_errors_test PRIVATE host_test host_libretro)
 multitap_set_project_flags(host_libretro_peek_errors_test)
 set(TEST_NOT_A_CORE "${CMAKE_CURRENT_BINARY_DIR}/not_a_core_libretro${CMAKE_SHARED_MODULE_SUFFIX}")
 file(WRITE "${TEST_NOT_A_CORE}" "not a library\n")
@@ -83,33 +83,33 @@ set_tests_properties(host_libretro_peek_errors PROPERTIES
 
 # Pixel format conversion (all three libretro formats -> XRGB8888 + alpha).
 add_executable(host_libretro_video_test tests/video_conversion_test.cpp)
-target_link_libraries(host_libretro_video_test PRIVATE host_libretro)
+target_link_libraries(host_libretro_video_test PRIVATE host_test host_libretro)
 multitap_set_project_flags(host_libretro_video_test)
 add_test(NAME host_libretro_video_conversion COMMAND host_libretro_video_test)
 
 # The video views map (SET_VIDEO_VIEWS): libretro's rules, and the fit to a frame.
 add_executable(host_libretro_video_views_test tests/video_views_test.cpp)
-target_link_libraries(host_libretro_video_views_test PRIVATE host_libretro)
+target_link_libraries(host_libretro_video_views_test PRIVATE host_test host_libretro)
 multitap_set_project_flags(host_libretro_video_views_test)
 add_test(NAME host_libretro_video_views COMMAND host_libretro_video_views_test)
 set_tests_properties(host_libretro_video_views PROPERTIES PASS_REGULAR_EXPRESSION "video views: all checks passed")
 
 # Per-frame audio buffer (single-sample and batch appends, growth, clear).
 add_executable(host_libretro_audio_test tests/audio_buffer_test.cpp)
-target_link_libraries(host_libretro_audio_test PRIVATE host_libretro)
+target_link_libraries(host_libretro_audio_test PRIVATE host_test host_libretro)
 multitap_set_project_flags(host_libretro_audio_test)
 add_test(NAME host_libretro_audio_buffer COMMAND host_libretro_audio_test)
 
 # Core options: v0/v1/v2 conversion, defaults, bad definitions, set/get/update, visibility.
 add_executable(host_libretro_options_test tests/options_test.cpp)
-target_link_libraries(host_libretro_options_test PRIVATE host_libretro)
+target_link_libraries(host_libretro_options_test PRIVATE host_test host_libretro)
 multitap_set_project_flags(host_libretro_options_test)
 add_test(NAME host_libretro_options COMMAND host_libretro_options_test)
 
 # Input: controller info and descriptors kept as data, port devices,
 # rumble, max users and device capabilities (with the test core).
 add_executable(host_libretro_input_test tests/input_test.cpp)
-target_link_libraries(host_libretro_input_test PRIVATE host_libretro)
+target_link_libraries(host_libretro_input_test PRIVATE host_test host_libretro)
 multitap_set_project_flags(host_libretro_input_test)
 add_test(NAME host_libretro_input COMMAND host_libretro_input_test $<TARGET_FILE:test_core>)
 set_tests_properties(host_libretro_input PROPERTIES
@@ -118,7 +118,7 @@ set_tests_properties(host_libretro_input PROPERTIES
 
 # Two consoles on two threads over the link session's bus (fake cores in the test).
 add_executable(host_libretro_link_session_test tests/link_session_test.cpp)
-target_link_libraries(host_libretro_link_session_test PRIVATE host_libretro)
+target_link_libraries(host_libretro_link_session_test PRIVATE host_test host_libretro)
 target_include_directories(host_libretro_link_session_test PRIVATE src)
 multitap_set_project_flags(host_libretro_link_session_test)
 add_test(NAME host_libretro_link_session COMMAND host_libretro_link_session_test)

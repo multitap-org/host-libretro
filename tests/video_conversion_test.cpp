@@ -12,8 +12,7 @@
 #include <vector>
 
 #include "libretro_video.h"
-
-static int g_failures = 0;
+#include "test_check.h"
 
 static void check_pixel(const LibretroVideoFrame* frame, unsigned x, unsigned y, uint32_t expected, const char* what)
 {
@@ -22,7 +21,7 @@ static void check_pixel(const LibretroVideoFrame* frame, unsigned x, unsigned y,
     if (actual != expected)
     {
         std::printf("FAIL %s: pixel (%u,%u) = 0x%08x, expected 0x%08x\n", what, x, y, actual, expected);
-        g_failures++;
+        g_test_failures++;
     }
 }
 
@@ -33,16 +32,7 @@ static void check_pixel16(const LibretroVideoFrame* frame, unsigned x, unsigned 
     if (actual != expected)
     {
         std::printf("FAIL %s: pixel (%u,%u) = 0x%04x, expected 0x%04x\n", what, x, y, actual, expected);
-        g_failures++;
-    }
-}
-
-static void check(bool condition, const char* what)
-{
-    if (!condition)
-    {
-        std::printf("FAIL %s\n", what);
-        g_failures++;
+        g_test_failures++;
     }
 }
 
@@ -197,11 +187,5 @@ int main()
 
     libretro_video_free(&frame);
 
-    if (g_failures == 0)
-    {
-        std::printf("video conversion: all checks passed\n");
-        return 0;
-    }
-    std::printf("video conversion: %d check(s) failed\n", g_failures);
-    return 1;
+    return test_result("video conversion");
 }

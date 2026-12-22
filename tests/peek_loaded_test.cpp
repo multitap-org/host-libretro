@@ -17,15 +17,14 @@
 #include <cstdio>
 
 #include "libretro_host.h"
-
-static int g_failures = 0;
+#include "test_check.h"
 
 static void check(bool condition, const char* what, const char* detail)
 {
     if (!condition)
     {
         std::printf("FAIL %s (%s)\n", what, detail);
-        g_failures++;
+        g_test_failures++;
     }
 }
 
@@ -102,11 +101,5 @@ int main(int argc, char** argv)
         std::printf("peek %s after unload: %s\n", argv[i], peeked ? info.name : info.error);
     }
 
-    if (g_failures == 0)
-    {
-        std::printf("peek loaded: all checks passed\n");
-        return 0;
-    }
-    std::printf("peek loaded: %d check(s) failed\n", g_failures);
-    return 1;
+    return test_result("peek loaded");
 }

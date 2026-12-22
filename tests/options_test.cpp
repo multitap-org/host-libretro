@@ -6,21 +6,10 @@
 //
 // Exit code 0 = all checks passed. Each failure is printed.
 
-#include <cstdio>
 #include <cstring>
 
 #include "libretro_options.h"
-
-static int g_failures = 0;
-
-static void check(bool condition, const char* what)
-{
-    if (!condition)
-    {
-        std::printf("FAIL %s\n", what);
-        g_failures++;
-    }
-}
+#include "test_check.h"
 
 static bool value_is(const LibretroOptions* options, const char* key, const char* expected)
 {
@@ -153,11 +142,5 @@ int main()
     test_v1();
     test_v2_and_changes();
 
-    if (g_failures == 0)
-    {
-        std::printf("options: all checks passed\n");
-        return 0;
-    }
-    std::printf("options: %d check(s) failed\n", g_failures);
-    return 1;
+    return test_result("options");
 }
