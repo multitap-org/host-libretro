@@ -9,6 +9,7 @@
 #include <cstring>
 
 #include "host_log.h"
+#include "host_utf8.h"
 #include "libretro_host_internal.h"
 #include "libretro_link_session.h"
 
@@ -113,17 +114,9 @@ void libretro_host_text_input_answer(LibretroHost* host, const char* text)
     uint32_t size = 1;
     if (text != nullptr)
     {
-        size_t length = std::strlen(text);
-        if (length > LIBRETRO_TEXT_ANSWER_MAX)
-        {
-            length = LIBRETRO_TEXT_ANSWER_MAX;
-            // Not in the middle of a UTF-8 character: the recorded answer
-            // must stay valid text.
-            while (length > 0 && (static_cast<uint8_t>(text[length]) & 0xC0) == 0x80)
-            {
-                length--;
-            }
-        }
+        // Not in the middle of a UTF-8 character: the recorded answer must
+        // stay valid text.
+        size_t length = host_utf8_cut(text, std::strlen(text), LIBRETRO_TEXT_ANSWER_MAX);
         data[0] = 1;
         std::memcpy(data + 1, text, length);
         size = static_cast<uint32_t>(length) + 2;   // the '\0' too

@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "host_log.h"
+#include "host_utf8.h"
 #include "libretro.h"
 #include "libretro_host_internal.h"
 #include "libretro_link_session.h"
@@ -96,16 +97,7 @@ static void copy_utf8(char* out, size_t out_size, const char* text)
     {
         return;
     }
-    size_t length = std::strlen(text);
-    if (length >= out_size)
-    {
-        length = out_size - 1;
-        // Back up over continuation bytes (10xxxxxx) to the start of the cut character.
-        while (length > 0 && (static_cast<unsigned char>(text[length]) & 0xC0u) == 0x80u)
-        {
-            length--;
-        }
-    }
+    size_t length = host_utf8_cut(text, std::strlen(text), out_size - 1);
     std::memcpy(out, text, length);
     out[length] = '\0';
 }
