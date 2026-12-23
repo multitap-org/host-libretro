@@ -27,8 +27,8 @@ add_library(host_libretro STATIC
 
 target_include_directories(host_libretro PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
-# host-libretro's version (docs/roadmap-host-libretro.md): host_libretro_version.h,
-# HOST_LIBRETRO_VERSION. The branch suffix is this repository's branch.
+# host-libretro's version, written to host_libretro_version.h as
+# HOST_LIBRETRO_VERSION. The base is raised by hand; the branch suffix is this repository's branch.
 set(HOST_LIBRETRO_VERSION_BASE 0.3)
 multitap_version(HOST_LIBRETRO_VERSION ${HOST_LIBRETRO_VERSION_BASE} "${CMAKE_CURRENT_SOURCE_DIR}")
 multitap_write_version_header("${CMAKE_CURRENT_BINARY_DIR}/generated" host_libretro HOST_LIBRETRO_VERSION "${HOST_LIBRETRO_VERSION}")

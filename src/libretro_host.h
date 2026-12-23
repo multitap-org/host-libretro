@@ -17,7 +17,11 @@
 // Multi-instancing: libretro callbacks carry no userdata pointer, so the host
 // keeps ONE thread_local "current instance" pointer. It is set right before
 // every call into the core and cleared right after (see libretro_host_callbacks.cpp).
-// That is the only hidden global state in the host, by design.
+// The host's other global state is small and shared by every instance: the
+// libraries the hosts of this process have open, under a lock
+// (libretro_host.cpp: two hosts never open the same file, they would share the
+// core's globals), and a thread_local flag so a core's own thread that calls
+// with no current instance is logged once (libretro_host_callbacks.cpp).
 
 #include <cstddef>
 #include <cstdint>
@@ -376,12 +380,11 @@ bool libretro_host_save_unreadable(const LibretroHost* host);
 // --- Savestates (libretro_host_states.cpp) ----------------------------------
 
 // Savestates: retro_serialize into <states_directory>/<core>/<game>.state<slot>,
-// and back with retro_unserialize. Any slot number. Call between frames.
+// and back with retro_unserialize. Call between frames.
 // Return false if the core can't (serialize size 0), states_directory is
 // empty, or a file operation failed; the reason is logged.
-// Savestate slots: any number, one file each (<game>.state<N>). How many a
-// frontend offers is its own limit (Andrés, 2026-11-25: the host takes any
-// slot, the frontend decides the range).
+// Any slot number, one file each: how many a frontend offers is its own limit
+// (Andrés, 2026-11-25: the host takes any slot, the frontend decides the range).
 // A slot whose file is there but unreadable isn't loaded
 // (libretro_host_state_unreadable says so); a save of it, which the player
 // asked for, writes over it when the folder allows.
