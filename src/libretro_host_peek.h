@@ -60,6 +60,12 @@ struct LibretroCoreInfo
 // retro_set_environment a second time on the live core.
 bool libretro_host_peek_core(const char* core_path, LibretroCoreInfo* info);
 
+struct LibretroHost;   // libretro_host.h
+
+// The same about the core `host` has loaded now, from what it already told the
+// host (a running core can't be peeked).
+void libretro_host_core_info(const LibretroHost* host, LibretroCoreInfo* info);
+
 // True if a core with this info can start `content_path`: its extension is in
 // the core's list (case-insensitive; an empty list accepts anything), or, for
 // no content (nullptr or ""), if the core supports running without content.

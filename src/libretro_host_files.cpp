@@ -73,12 +73,37 @@ bool libretro_host_set_game_name(LibretroHost* host)
     return libretro_core_short_name(host->core_path, host->game_name, sizeof(host->game_name));
 }
 
-// host->game_name for a subsystem start: the names of the files given,
-// joined with " + " ("SGB + Tetris"), so each combination has its own states.
+bool libretro_join_game_names(const std::vector<std::string>* names, char* out, size_t out_size)
+{
+    if (out_size == 0)
+    {
+        return false;
+    }
+    out[0] = '\0';
+    std::string joined;
+    for (size_t i = 0; i < names->size(); i++)
+    {
+        if ((*names)[i].empty())
+        {
+            continue;
+        }
+        joined += joined.empty() ? "" : " + ";
+        joined += (*names)[i];
+    }
+    if (joined.empty() || joined.size() >= out_size)
+    {
+        return false;
+    }
+    std::memcpy(out, joined.c_str(), joined.size() + 1);
+    return true;
+}
+
+// host->game_name for a subsystem start: the names of the files given, joined
+// (libretro_join_game_names), so each combination has its own states.
 bool libretro_host_set_special_game_name(LibretroHost* host)
 {
     host->game_name[0] = '\0';
-    size_t used = 0;
+    std::vector<std::string> names;
     for (size_t i = 0; i < host->special_content.size(); i++)
     {
         const char* path = host->special_content[i].path;
@@ -91,17 +116,18 @@ bool libretro_host_set_special_game_name(LibretroHost* host)
         {
             return false;
         }
-        int written = std::snprintf(host->game_name + used, sizeof(host->game_name) - used, "%s%s",
-                                    used > 0 ? " + " : "", stem);
-        if (written < 0 || static_cast<size_t>(written) >= sizeof(host->game_name) - used)
-        {
-            host_log(LogLevel::error, "Subsystem: the game's name is too long");
-            host->game_name[0] = '\0';
-            return false;
-        }
-        used += static_cast<size_t>(written);
+        names.push_back(stem);
     }
-    return used > 0;
+    if (names.empty())
+    {
+        return false;
+    }
+    if (!libretro_join_game_names(&names, host->game_name, sizeof(host->game_name)))
+    {
+        host_log(LogLevel::error, "Subsystem: the game's name is too long");
+        return false;
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -165,21 +191,6 @@ void libretro_host_set_special_memory_files(LibretroHost* host, const LibretroSu
     }
 }
 
-// The core's buffer for a region, or nullptr (size 0) if it has none.
-static void* memory_region(LibretroHost* host, unsigned id, size_t* size)
-{
-    libretro_host_enter(host);
-    void* data = host->core.retro_get_memory_data(id);
-    *size = host->core.retro_get_memory_size(id);
-    libretro_host_leave(host);
-    if (data == nullptr || *size == 0)
-    {
-        *size = 0;
-        return nullptr;
-    }
-    return data;
-}
-
 // Right after the game loads: the memory pointers are valid from then on.
 void libretro_host_load_memory_regions(LibretroHost* host)
 {
@@ -187,7 +198,7 @@ void libretro_host_load_memory_regions(LibretroHost* host)
     {
         LibretroMemoryFile* file = &host->memory_files[i];
         size_t size = 0;
-        void* data = memory_region(host, file->type, &size);
+        void* data = libretro_host_memory_region(host, file->type, &size);
         if (data == nullptr)
         {
             continue;
@@ -258,7 +269,7 @@ bool libretro_host_save_memory(LibretroHost* host)
     {
         const LibretroMemoryFile* file = &host->memory_files[i];
         size_t size = 0;
-        void* data = memory_region(host, file->type, &size);
+        void* data = libretro_host_memory_region(host, file->type, &size);
         if (data == nullptr)
         {
             continue;

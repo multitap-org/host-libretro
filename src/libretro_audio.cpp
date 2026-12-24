@@ -1,3 +1,6 @@
+// One frame's audio, as the core's two audio callbacks give it: appending samples to
+// the buffer (which only grows), clearing it and freeing it.
+
 #include "libretro_audio.h"
 
 #include <cstring>

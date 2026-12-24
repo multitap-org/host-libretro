@@ -1,3 +1,6 @@
+// The core's frame kept in our own buffer: converting each pixel format, storing a
+// frame, making the core's numbers safe, and checking its map of views.
+
 #include "libretro_video.h"
 
 #include <cmath>
@@ -62,7 +65,8 @@ static void convert_row_0rgb1555(uint8_t* destination, const uint8_t* source, un
     }
 }
 
-unsigned libretro_video_bytes_per_pixel(retro_pixel_format format)
+// 4 for XRGB8888, 2 for RGB565 / 0RGB1555, 0 for anything else.
+static unsigned bytes_per_pixel(retro_pixel_format format)
 {
     switch (format)
     {
@@ -76,7 +80,7 @@ unsigned libretro_video_bytes_per_pixel(retro_pixel_format format)
 bool libretro_video_store_frame(LibretroVideoFrame* frame, const void* source, unsigned width, unsigned height,
                                 size_t source_pitch, retro_pixel_format format, bool native)
 {
-    size_t source_bytes_per_pixel = libretro_video_bytes_per_pixel(format);
+    size_t source_bytes_per_pixel = bytes_per_pixel(format);
     if (source_bytes_per_pixel == 0)
     {
         return false;

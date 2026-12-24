@@ -1,3 +1,6 @@
+// The table of retro_* functions of a core linked into the program (the browser build),
+// and registering it so that opening the core's file name finds it.
+
 #include "libretro_linked_core.h"
 
 #include <libretro.h>

@@ -2,8 +2,8 @@
 
 // A link session: LibretroHosts in one process whose cores emulate
 // consoles joined by a cable (the link interface, RETRO_ENVIRONMENT_GET_LINK_INTERFACE,
-// env 109, experimental: RetroArch pull request #20167; src/link/ holds its
-// header part and its link bus, MIT). PROOF OF CONCEPT (link-poc).
+// env 109; src/link/ holds its header part and its link bus, MIT). Experimental:
+// env 109 is a draft upstream (RetroArch pull request #20167).
 //
 // Console 0 is the LEADER: the frontend's own game, run on the frontend's
 // thread as always. Each other console is a FOLLOWER: another host running
@@ -41,9 +41,9 @@
 //     once spend most of that frame handing the lock over. No libco
 //     (Andrés, 2026-12-15: no fibers anywhere).
 //
-// The direct link (RETRO_ENVIRONMENT_EXT_GET_DIRECT_LINK, libretro_extensions.h;
-// EXPERIMENT, feature-link-cable-direct): a core that asks for it at load is
-// joined without the bus. Only while the consoles take turns: the leader's
+// The direct link (RETRO_ENVIRONMENT_EXT_GET_DIRECT_LINK), Multitap's own
+// extension (libretro_extensions.h), experimental too: a core that asks for it
+// at load is joined without the bus. Only while the consoles take turns: the leader's
 // core asking makes the follower start with turns
 // (libretro_link_session_follower_run). Each tells the session where it
 // stands at every yield; the session switches to the other only when it is
@@ -58,7 +58,6 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
-#include <deque>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -105,6 +104,18 @@ struct LibretroLinkConsole
 
 struct LibretroLinkSession;
 
+// Messages a console on the direct link can have waiting. It takes them all
+// each time it gets its turn back, and a core sends a few a turn (mGBA Test
+// itself keeps at most 64 to apply later), so a full inbox is a broken core.
+constexpr uint32_t LIBRETRO_LINK_DIRECT_INBOX_MAX = 256;
+
+// A message waiting in a direct link's inbox.
+struct LibretroLinkMessage
+{
+    uint32_t size = 0;
+    uint8_t  bytes[RETRO_LINK_MAX_PAYLOAD] = {};
+};
+
 // A console on the direct link: the handle its core gets (retro_ext_direct_link::link).
 struct LibretroLinkDirect
 {
@@ -114,7 +125,14 @@ struct LibretroLinkDirect
     uint64_t now = 0;           // where it stood at its last yield (session ticks)
     uint64_t allow = 0;         // how far it may run, as the other last said
     uint64_t frame = 0;         // the session's frame its retro_run covers
-    std::deque<std::vector<uint8_t>> inbox;   // from the other console
+    // From the other console: a ring of LIBRETRO_LINK_DIRECT_INBOX_MAX slots,
+    // made when the core takes the direct link (1 MiB, so not in every
+    // console) and never resized while a game runs: send and recv are called
+    // inside retro_run.
+    std::vector<LibretroLinkMessage> inbox;
+    uint32_t inbox_first = 0;   // the slot of the oldest message
+    uint32_t inbox_count = 0;
+    bool     inbox_drop_told = false;   // a message didn't fit: logged once a pair
 };
 
 // How a follower runs (see the top of this file).

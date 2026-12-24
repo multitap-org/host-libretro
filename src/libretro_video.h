@@ -47,15 +47,11 @@ struct LibretroVideoFrame
     unsigned           bytes_per_pixel = 4;
 
     uint64_t serial          = 0;         // +1 on every new frame (not on duplicates)
-    uint64_t duplicates      = 0;         // frames where the core passed NULL ("show the last one again")
 
     // The core's map for this frame: the one in effect when it was sent (the map
     // "applies from the next retro_video_refresh_t call", so it travels with the pixels).
     LibretroVideoViews views = {};
 };
-
-// 4 for XRGB8888, 2 for RGB565 / 0RGB1555, 0 for anything else.
-unsigned libretro_video_bytes_per_pixel(retro_pixel_format format);
 
 // Stores one core frame in `frame` (growing the buffer if needed): converted
 // to XRGB8888, or copied in its own format when `native` is true.

@@ -7,7 +7,7 @@ add_executable(host_libretro_state_memory_test tests/state_memory_test.cpp)
 target_link_libraries(host_libretro_state_memory_test PRIVATE host_test host_libretro)
 multitap_set_project_flags(host_libretro_state_memory_test)
 add_test(NAME host_libretro_state_memory
-         COMMAND host_libretro_state_memory_test $<TARGET_FILE:test_core>)
+         COMMAND host_libretro_state_memory_test $<TARGET_FILE:test_core> "${CMAKE_CURRENT_BINARY_DIR}/state_memory_test.log")
 set_tests_properties(host_libretro_state_memory PROPERTIES
     PASS_REGULAR_EXPRESSION "state memory: all checks passed"
     FAIL_REGULAR_EXPRESSION "FAIL|${TEST_CORE_ERRORS}")

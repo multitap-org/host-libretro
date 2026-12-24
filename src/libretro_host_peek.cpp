@@ -1,10 +1,12 @@
 // Asking a core about itself without starting it (libretro_host_peek_core: no retro_init,
-// no game) and whether it accepts a content file (libretro_core_info_accepts). The rest
-// of the host: libretro_host.cpp, libretro_host_callbacks.cpp, libretro_host_files.cpp,
-// libretro_host_states.cpp, libretro_host_events.cpp.
+// no game) or while it runs (libretro_host_core_info), and whether it accepts a content
+// file (libretro_core_info_accepts). The rest of the host: libretro_host.cpp,
+// libretro_host_callbacks.cpp, libretro_host_files.cpp, libretro_host_states.cpp,
+// libretro_host_events.cpp.
 
 #include "libretro_host.h"
 
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 
@@ -76,6 +78,22 @@ static bool libretro_extensions_accept(const char* extensions, const char* path)
     return false;
 }
 
+void libretro_host_core_info(const LibretroHost* host, LibretroCoreInfo* info)
+{
+    *info = LibretroCoreInfo{};
+    copy_text(info->name, sizeof(info->name), host->system_info.library_name);
+    copy_text(info->version, sizeof(info->version), host->system_info.library_version);
+    copy_text(info->extensions, sizeof(info->extensions), host->system_info.valid_extensions);
+    info->need_fullpath = host->system_info.need_fullpath;
+    info->block_extract = host->system_info.block_extract;
+    info->supports_no_game = host->supports_no_game;
+    info->option_count = static_cast<uint32_t>(host->options.options.size());
+    info->options_api = host->options.api_used;
+    info->api_version = RETRO_API_VERSION;   // a host only keeps a core of this version
+    info->subsystems = host->subsystems;
+    info->usable = true;
+}
+
 bool libretro_host_peek_core(const char* core_path, LibretroCoreInfo* info)
 {
     *info = LibretroCoreInfo{};
@@ -102,54 +120,40 @@ bool libretro_host_peek_core(const char* core_path, LibretroCoreInfo* info)
         delete host;
         return false;
     }
-    bool missing_symbol = false;
-    if (!libretro_core_load_why(&host->core, host->core_path, &missing_symbol))
+    unsigned api_version = 0;
+    info->error_code = libretro_host_open_core(host, &api_version);
+    info->api_version = api_version;
+    switch (info->error_code)
     {
-        copy_text(info->error, sizeof(info->error), "not a usable libretro core (can't load it, or a retro_* symbol is missing)");
-        info->error_code = missing_symbol ? LibretroCoreError::missing_symbol : LibretroCoreError::cant_load;
-        delete host;
-        return false;
-    }
-    // A host that opened it between the check above and our open (a load on
-    // another thread): the same refusal.
-    if (!libretro_host_claim_library(&host->core.library))
-    {
-        libretro_core_unload(&host->core);
+    case LibretroCoreError::none:
+        break;
+    case LibretroCoreError::already_loaded:
+        // A host that opened it between the check above and our open (a load
+        // on another thread): the same refusal.
         copy_text(info->error, sizeof(info->error), "already loaded (running?): not peeked");
         info->already_loaded = true;
-        info->error_code = LibretroCoreError::already_loaded;
+        break;
+    case LibretroCoreError::api_version:
+        std::snprintf(info->error, sizeof(info->error), "libretro API version %u, we support %u", api_version,
+                      RETRO_API_VERSION);
+        break;
+    default:
+        copy_text(info->error, sizeof(info->error), "not a usable libretro core (can't load it, or a retro_* symbol is missing)");
+        break;
+    }
+    if (info->error_code != LibretroCoreError::none)
+    {
         delete host;
         return false;
     }
 
     libretro_host_enter(host);
-    info->api_version = host->core.retro_api_version();
-    if (info->api_version != RETRO_API_VERSION)
-    {
-        libretro_host_leave(host);
-        std::snprintf(info->error, sizeof(info->error), "libretro API version %u, we support %u", info->api_version,
-                      RETRO_API_VERSION);
-        info->error_code = LibretroCoreError::api_version;
-        libretro_host_unload_core(host);
-        delete host;
-        return false;
-    }
     host->core.retro_set_environment(libretro_host_environment_callback);
-    retro_system_info system = {};
-    host->core.retro_get_system_info(&system);
+    host->core.retro_get_system_info(&host->system_info);
     libretro_host_leave(host);
 
-    // Copy now: these strings belong to the core and go away when it's unloaded.
-    copy_text(info->name, sizeof(info->name), system.library_name);
-    copy_text(info->version, sizeof(info->version), system.library_version);
-    copy_text(info->extensions, sizeof(info->extensions), system.valid_extensions);
-    info->need_fullpath = system.need_fullpath;
-    info->block_extract = system.block_extract;
-    info->supports_no_game = host->supports_no_game;
-    info->option_count = host->options.count;
-    info->options_api = host->options.api_used;
-    info->subsystems = host->subsystems;
-    info->usable = true;
+    // Copied now: these strings belong to the core and go away when it's unloaded.
+    libretro_host_core_info(host, info);
 
     // retro_init never ran, so this only frees the options and closes the library.
     libretro_host_unload_core(host);
@@ -230,11 +234,11 @@ LibretroCoreError libretro_core_error_from_key(const char* key)
         LibretroCoreError::missing_symbol, LibretroCoreError::api_version, LibretroCoreError::crashed,
         LibretroCoreError::unknown,
     };
-    for (LibretroCoreError error : ALL)
+    for (size_t i = 0; i < sizeof(ALL) / sizeof(ALL[0]); i++)
     {
-        if (std::strcmp(key, libretro_core_error_key(error)) == 0)
+        if (std::strcmp(key, libretro_core_error_key(ALL[i])) == 0)
         {
-            return error;
+            return ALL[i];
         }
     }
     return LibretroCoreError::unknown;

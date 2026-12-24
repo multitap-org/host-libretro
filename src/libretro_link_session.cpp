@@ -1,6 +1,6 @@
 // The link session (libretro_link_session.h): the link interface handed to
 // cores, served over link_bus (src/link/, from RetroArch pull request #20167)
-// for consoles that run on OS threads of their own. PROOF OF CONCEPT.
+// for consoles that run on OS threads of their own.
 
 #include "libretro_link_session.h"
 
@@ -221,25 +221,38 @@ static void direct_send(void* link, const void* data, size_t len)
     {
         return;
     }
-    const uint8_t* bytes = static_cast<const uint8_t*>(data);
-    other->inbox.emplace_back(bytes, bytes + len);
+    if (other->inbox_count == other->inbox.size() || len > RETRO_LINK_MAX_PAYLOAD)
+    {
+        if (!other->inbox_drop_told)
+        {
+            other->inbox_drop_told = true;
+            host_log(LogLevel::warning, "Link: a direct message of %zu bytes to console %u dropped (%u waiting)", len,
+                     other->console, other->inbox_count);
+        }
+        return;
+    }
+    LibretroLinkMessage* message = &other->inbox[(other->inbox_first + other->inbox_count) % other->inbox.size()];
+    message->size = static_cast<uint32_t>(len);
+    std::memcpy(message->bytes, data, len);
+    other->inbox_count++;
 }
 
 static size_t direct_recv(void* link, void* data, size_t cap)
 {
     LibretroLinkDirect* self = static_cast<LibretroLinkDirect*>(link);
-    if (self->inbox.empty())
+    if (self->inbox_count == 0)
     {
         return 0;
     }
-    std::vector<uint8_t> message = std::move(self->inbox.front());
-    self->inbox.pop_front();
-    if (message.size() > cap || data == nullptr)
+    const LibretroLinkMessage* message = &self->inbox[self->inbox_first];
+    self->inbox_first = (self->inbox_first + 1) % LIBRETRO_LINK_DIRECT_INBOX_MAX;
+    self->inbox_count--;
+    if (message->size > cap || data == nullptr)
     {
         return 0;
     }
-    std::memcpy(data, message.data(), message.size());
-    return message.size();
+    std::memcpy(data, message->bytes, message->size);
+    return message->size;   // (its slot is written again only by a later send)
 }
 
 static bool direct_peer(void* link)
@@ -257,7 +270,9 @@ static void direct_reset(LibretroLinkDirect* direct)
 {
     direct->now = 0;
     direct->allow = 0;
-    direct->inbox.clear();
+    direct->inbox_first = 0;
+    direct->inbox_count = 0;
+    direct->inbox_drop_told = false;
 }
 
 // A follower joins or leaves the direct link: both ends start afresh (its
@@ -1097,6 +1112,7 @@ bool libretro_link_session_direct(LibretroLinkSession* session, uint32_t console
     }
     LibretroLinkDirect* direct = &session->direct[console];
     direct->asked = true;
+    direct->inbox.resize(LIBRETRO_LINK_DIRECT_INBOX_MAX);   // once: a later core finds it made
     if (console == 0)
     {
         session->direct_wanted = true;

@@ -33,7 +33,7 @@ constexpr size_t LIBRETRO_STATE_SIZE_MAX = 512u * 1024u * 1024u;
 
 // The core's state size, or 0 if it can't save states (or nothing runs, or
 // the size is beyond LIBRETRO_STATE_SIZE_MAX: then it is treated as "can't").
-static size_t state_size(LibretroHost* host)
+size_t libretro_host_state_size(LibretroHost* host)
 {
     if (!host->game_loaded)
     {
@@ -95,7 +95,7 @@ bool libretro_host_save_state(LibretroHost* host, uint32_t slot)
     // A state that can't be read may be saved over: the player asked for this
     // slot (Andrés, 2026-12-02). What nobody asked to write (the SRAM) stays
     // protected: libretro_host_files.cpp.
-    size_t size = state_size(host);
+    size_t size = libretro_host_state_size(host);
     if (size == 0)
     {
         host_log(LogLevel::error, "Savestate: the core doesn't support savestates (size 0)");
@@ -127,6 +127,20 @@ bool libretro_host_save_state(LibretroHost* host, uint32_t slot)
     else if (host_fs_access(path) == HostFsAccess::unreadable)
     {
         state_mark_unreadable(host, slot);   // not even a new file fits there (the folder is closed)
+    }
+    return ok;
+}
+
+// The state into the core, whoever kept it. The caller has made sure a game
+// runs and the console isn't linked.
+static bool unserialize_into_core(LibretroHost* host, const uint8_t* data, size_t size)
+{
+    libretro_host_enter(host);
+    bool ok = host->core.retro_unserialize(data, size);
+    libretro_host_leave(host);
+    if (ok && host->link != nullptr)
+    {
+        libretro_link_session_renumbered(host->link, host->link_console);
     }
     return ok;
 }
@@ -164,14 +178,8 @@ bool libretro_host_load_state(LibretroHost* host, uint32_t slot)
     }
     // The core decides whether the size is acceptable (some cores' sizes vary
     // between versions or with options); we only pass what the file holds.
-    libretro_host_enter(host);
-    bool ok = host->core.retro_unserialize(data, size);
-    libretro_host_leave(host);
+    bool ok = unserialize_into_core(host, data, size);
     delete[] data;
-    if (ok && host->link != nullptr)
-    {
-        libretro_link_session_renumbered(host->link, host->link_console);
-    }
 
     if (ok)
     {
@@ -189,14 +197,9 @@ bool libretro_host_load_state(LibretroHost* host, uint32_t slot)
 // Savestates in memory
 // ---------------------------------------------------------------------------
 
-size_t libretro_host_state_size(LibretroHost* host)
-{
-    return state_size(host);
-}
-
 bool libretro_host_serialize(LibretroHost* host, std::vector<uint8_t>* state)
 {
-    size_t size = state_size(host);
+    size_t size = libretro_host_state_size(host);
     if (size == 0)
     {
         return false;
@@ -213,7 +216,7 @@ bool libretro_host_serialize(LibretroHost* host, std::vector<uint8_t>* state)
 
 bool libretro_host_serialize_to(LibretroHost* host, uint8_t* data, size_t size)
 {
-    size_t needed = state_size(host);
+    size_t needed = libretro_host_state_size(host);
     if (needed == 0 || size < needed)
     {
         return false;
@@ -235,21 +238,18 @@ bool libretro_host_unserialize(LibretroHost* host, const uint8_t* state, size_t 
         host_log(LogLevel::warning, "Savestate: not loaded, the console is linked (its peer would be left behind)");
         return false;
     }
-    libretro_host_enter(host);
-    bool ok = host->core.retro_unserialize(state, size);
-    libretro_host_leave(host);
-    if (ok && host->link != nullptr)
-    {
-        libretro_link_session_renumbered(host->link, host->link_console);
-    }
-    return ok;
+    return unserialize_into_core(host, state, size);
 }
 
 bool libretro_host_load_state_memory(LibretroHost* host, const uint8_t* state, size_t size)
 {
     if (!libretro_host_unserialize(host, state, size))
     {
-        host_log(LogLevel::error, "Savestate: the core refused a state in memory (%zu bytes)", size);
+        // While linked the core was never asked: unserialize already said why.
+        if (!libretro_host_linked(host))
+        {
+            host_log(LogLevel::error, "Savestate: the core refused a state in memory (%zu bytes)", size);
+        }
         return false;
     }
     host_log(LogLevel::info, "Savestate: loaded a state from memory (%zu bytes)", size);

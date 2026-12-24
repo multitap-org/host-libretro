@@ -1,4 +1,4 @@
-// Development tool (link-poc): two consoles of one core and game joined by
+// Development tool: two consoles of one core and game joined by
 // the link cable, headless. The leader runs on this thread, the follower on
 // a std::thread of its own (with --turns, taking turns with this one),
 // both through LibretroHost and the link session

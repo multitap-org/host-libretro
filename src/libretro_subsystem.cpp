@@ -1,3 +1,6 @@
+// Copying what a core sends with SET_SUBSYSTEM_INFO, with its limits and the checks on
+// save memory's extensions, and finding a subsystem by its ident.
+
 #include "libretro_subsystem.h"
 
 #include <cstdio>

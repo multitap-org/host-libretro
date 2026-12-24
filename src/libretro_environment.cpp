@@ -1,3 +1,9 @@
+// What the host answers to retro_environment, in this order: the log interface it hands
+// to cores (core_log); Multitap's text input request; handle_command, one switch with
+// every command grouped by topic (basics, paths, options, input...); and
+// libretro_environment_handle, which calls it and logs each call with its result.
+// The commands' names are in libretro_environment_names.cpp.
+
 #include "libretro_environment.h"
 #include "libretro_extensions.h"
 
@@ -28,13 +34,9 @@ static void RETRO_CALLCONV core_log(enum retro_log_level level, const char* form
         case RETRO_LOG_ERROR: our_level = LogLevel::error;   break;
         default:              our_level = LogLevel::info;    break;
     }
-    // The cores' own floor (host_log_set_core_min_level: piccolo's CORE LOG
-    // LEVEL), before anything is formatted: some cores log every frame.
-    if (!host_log_core_passes(our_level))
-    {
-        return;
-    }
 
+    // (A line below the cores' own floor is dropped there before it is
+    // formatted: some cores log every frame.)
     va_list args;
     va_start(args, format);
     host_log_core_va(our_level, format, args);
@@ -227,8 +229,7 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
             {
                 return null_data(note, note_size);
             }
-            host->performance_level = *static_cast<const unsigned*>(data);
-            std::snprintf(note, note_size, "%u", host->performance_level);
+            std::snprintf(note, note_size, "%u", *static_cast<const unsigned*>(data));   // only logged
             return EnvironmentResult::handled;
         }
 
@@ -443,12 +444,8 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
             {
                 return null_data(note, note_size);
             }
-            if (!libretro_options_register_v0(&host->options, static_cast<const retro_variable*>(data)))
-            {
-                std::snprintf(note, note_size, "unusable definitions (see above)");
-                return EnvironmentResult::rejected;
-            }
-            std::snprintf(note, note_size, "%u options (v0)", host->options.count);
+            libretro_options_register_v0(&host->options, static_cast<const retro_variable*>(data));
+            std::snprintf(note, note_size, "%zu options (v0)", host->options.options.size());
             return EnvironmentResult::handled;
         }
 
@@ -464,12 +461,13 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
                 command == RETRO_ENVIRONMENT_SET_CORE_OPTIONS
                     ? static_cast<const retro_core_option_definition*>(data)
                     : static_cast<const retro_core_options_intl*>(data)->us;
-            if (definitions == nullptr || !libretro_options_register_v1(&host->options, definitions))
+            if (definitions == nullptr)
             {
                 std::snprintf(note, note_size, "unusable definitions");
                 return EnvironmentResult::rejected;
             }
-            std::snprintf(note, note_size, "%u options (v1)", host->options.count);
+            libretro_options_register_v1(&host->options, definitions);
+            std::snprintf(note, note_size, "%zu options (v1)", host->options.options.size());
             return EnvironmentResult::handled;
         }
 
@@ -490,13 +488,9 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
                 std::snprintf(note, note_size, "all options removed");
                 return EnvironmentResult::handled;
             }
-            if (!libretro_options_register_v2(&host->options, definitions))
-            {
-                std::snprintf(note, note_size, "unusable definitions");
-                return EnvironmentResult::rejected;
-            }
-            std::snprintf(note, note_size, "%u options, %u categories (v2)", host->options.count,
-                          host->options.category_count);
+            libretro_options_register_v2(&host->options, definitions);
+            std::snprintf(note, note_size, "%zu options, %zu categories (v2)", host->options.options.size(),
+                          host->options.categories.size());
             return EnvironmentResult::handled;
         }
 

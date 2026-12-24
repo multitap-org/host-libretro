@@ -11,7 +11,9 @@
 //     times than the session has consoles;
 //   - two followers run at once, each in step with the leader;
 //   - a follower taking turns runs in step too, no second one is given a
-//     console beside it, and followers on threads link again after it.
+//     console beside it, and followers on threads link again after it;
+//   - the direct link's messages arrive whole and in order, around the end of
+//     the inbox too, and one that doesn't fit is dropped, the rest kept.
 //
 // Usage: host_libretro_link_session_test
 // Exit code 0 = all checks passed. Each failure is printed.
@@ -19,6 +21,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <mutex>
 #include <thread>
 
@@ -288,6 +291,80 @@ static void check_in_step(const FakeCore* follower, const char* what)
     }
 }
 
+// The direct link's messages, in a session of their own with no thread: the
+// two consoles are set as a turn follower's join leaves them.
+static void check_direct_messages()
+{
+    static LibretroLinkSession session;
+    check(libretro_link_session_create(&session), "direct: the session is made");
+    retro_ext_direct_link leader = {};
+    retro_ext_direct_link follower = {};
+    leader.protocol = "test-sio";
+    follower.protocol = "test-sio";
+    check(libretro_link_session_direct(&session, 0, &leader) && libretro_link_session_direct(&session, 1, &follower),
+          "direct: both consoles get the link");
+    check(!leader.peer(leader.link), "direct: no peer before the follower joins");
+    session.run = LibretroLinkRun::turns;
+    session.follower = 1;
+    session.consoles[1].joined = true;
+    check(leader.peer(leader.link) && follower.peer(follower.link), "direct: each sees the other");
+
+    // Rounds that don't divide the inbox, so messages cross its end.
+    static uint8_t sent[RETRO_LINK_MAX_PAYLOAD + 1];
+    static uint8_t received[RETRO_LINK_MAX_PAYLOAD + 1];
+    bool in_order = true;
+    uint32_t number = 0;
+    for (uint32_t round = 0; round < 10; round++)
+    {
+        constexpr uint32_t BATCH = LIBRETRO_LINK_DIRECT_INBOX_MAX / 3;
+        for (uint32_t i = 0; i < BATCH; i++)
+        {
+            uint32_t value = number + i;
+            leader.send(leader.link, &value, sizeof(value));
+        }
+        for (uint32_t i = 0; i < BATCH; i++)
+        {
+            uint32_t value = 0;
+            in_order = in_order && follower.recv(follower.link, &value, sizeof(value)) == sizeof(value) && value == number + i;
+        }
+        number += BATCH;
+    }
+    check(in_order, "direct: every message arrives, in order");
+    check(follower.recv(follower.link, received, sizeof(received)) == 0, "direct: then none is left");
+    check(leader.recv(leader.link, received, sizeof(received)) == 0, "direct: nothing came back");
+
+    // The longest message whole, a longer one dropped, one longer than the
+    // caller's buffer gone.
+    for (size_t i = 0; i < sizeof(sent); i++)
+    {
+        sent[i] = static_cast<uint8_t>(i * 7);
+    }
+    follower.send(follower.link, sent, sizeof(sent));
+    follower.send(follower.link, sent, RETRO_LINK_MAX_PAYLOAD);
+    check(leader.recv(leader.link, received, sizeof(received)) == RETRO_LINK_MAX_PAYLOAD &&
+              std::memcmp(sent, received, RETRO_LINK_MAX_PAYLOAD) == 0,
+          "direct: the longest message arrives whole, one past it was dropped");
+    follower.send(follower.link, sent, 16);
+    follower.send(follower.link, sent, 4);
+    check(leader.recv(leader.link, received, 8) == 0, "direct: a message longer than the buffer counts as none");
+    check(leader.recv(leader.link, received, 8) == 4, "direct: and is gone, the next one comes");
+
+    // A full inbox keeps what it has and drops the rest.
+    for (uint32_t i = 0; i < LIBRETRO_LINK_DIRECT_INBOX_MAX + 5; i++)
+    {
+        leader.send(leader.link, &i, sizeof(i));
+    }
+    uint32_t kept = 0;
+    uint32_t value = 0;
+    while (follower.recv(follower.link, &value, sizeof(value)) == sizeof(value) && value == kept)
+    {
+        kept++;
+    }
+    check(kept == LIBRETRO_LINK_DIRECT_INBOX_MAX, "direct: a full inbox keeps the oldest messages");
+    session.run = LibretroLinkRun::thread;
+    libretro_link_session_destroy(&session);
+}
+
 int main()
 {
     host_log_set_min_level(LogLevel::warning);
@@ -391,5 +468,6 @@ int main()
 
     libretro_link_session_console_gone(&g_session, 0);
     libretro_link_session_destroy(&g_session);
+    check_direct_messages();
     return test_result("link session");
 }

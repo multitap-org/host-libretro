@@ -56,25 +56,27 @@ static void print_usage()
 // tests can match: "Option KEY = VALUE (v1|v2|...) [category] [hidden]".
 static void print_options(const LibretroOptions* options)
 {
-    host_log(LogLevel::info, "Options: %u declared with API v%u, %u categories", options->count, options->api_used,
-             options->category_count);
-    for (uint32_t i = 0; i < options->count; i++)
+    host_log(LogLevel::info, "Options: %zu declared with API v%u, %zu categories", options->options.size(), options->api_used,
+             options->categories.size());
+    for (size_t i = 0; i < options->options.size(); i++)
     {
         const LibretroOption* option = &options->options[i];
         char values[512] = {};
         size_t used = 0;
-        for (uint32_t v = 0; v < option->value_count && used < sizeof(values); v++)
+        for (size_t v = 0; v < option->values.size() && used < sizeof(values); v++)
         {
-            int written = std::snprintf(values + used, sizeof(values) - used, "%s%s", v > 0 ? "|" : "", option->values[v]);
+            int written = std::snprintf(values + used, sizeof(values) - used, "%s%s", v > 0 ? "|" : "",
+                                        option->values[v].c_str());
             if (written < 0)
             {
                 break;
             }
             used += static_cast<size_t>(written);
         }
-        host_log(LogLevel::info, "Option %s = %s (%s)%s%s%s%s", option->key, option->values[option->current_index], values,
-                 option->category_key != nullptr ? " [" : "", option->category_key != nullptr ? option->category_key : "",
-                 option->category_key != nullptr ? "]" : "", option->visible ? "" : " [hidden]");
+        bool categorized = !option->category_key.empty();
+        host_log(LogLevel::info, "Option %s = %s (%s)%s%s%s%s", option->key.c_str(),
+                 option->values[option->current_index].c_str(), values, categorized ? " [" : "", option->category_key.c_str(),
+                 categorized ? "]" : "", option->visible ? "" : " [hidden]");
     }
 }
 

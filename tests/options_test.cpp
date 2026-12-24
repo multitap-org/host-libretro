@@ -28,15 +28,15 @@ static void test_v0()
         { nullptr, nullptr },
     };
 
-    check(libretro_options_register_v0(&options, variables), "v0: register");
-    check(options.count == 1, "v0: only the valid, first 'speed' kept");
+    libretro_options_register_v0(&options, variables);
+    check(options.options.size() == 1, "v0: only the valid, first 'speed' kept");
     check(options.api_used == 0, "v0: api_used");
     check(value_is(&options, "speed", "normal"), "v0: first value is the default");
 
     const LibretroOption* speed = libretro_options_find(&options, "speed");
-    check(speed != nullptr && std::strcmp(speed->label, "Speed") == 0, "v0: label is the text before ';'");
-    check(speed != nullptr && speed->value_count == 3, "v0: three values");
-    check(speed != nullptr && std::strcmp(speed->values[2], "slow") == 0, "v0: last value parsed");
+    check(speed != nullptr && speed->label == "Speed", "v0: label is the text before ';'");
+    check(speed != nullptr && speed->values.size() == 3, "v0: three values");
+    check(speed != nullptr && speed->values[2] == "slow", "v0: last value parsed");
     check(libretro_options_find(&options, "broken") == nullptr, "v0: malformed entry skipped");
 
     libretro_options_free(&options);
@@ -59,15 +59,15 @@ static void test_v1()
     definitions[1].values[1] = { "y", nullptr };
     definitions[1].default_value = "z";   // not a value: falls back to the first
 
-    check(libretro_options_register_v1(&options, definitions), "v1: register");
-    check(options.count == 2 && options.api_used == 1, "v1: count and api");
+    libretro_options_register_v1(&options, definitions);
+    check(options.options.size() == 2 && options.api_used == 1, "v1: count and api");
     check(value_is(&options, "region", "ntsc"), "v1: explicit default");
     check(value_is(&options, "bad_default", "x"), "v1: unknown default -> first value");
 
     const LibretroOption* region = libretro_options_find(&options, "region");
-    check(region != nullptr && std::strcmp(region->value_labels[0], "Automatic") == 0, "v1: value label copied");
-    check(region != nullptr && region->value_labels[2] == nullptr, "v1: missing value label stays nullptr");
-    check(region != nullptr && region->category_key == nullptr, "v1: no category");
+    check(region != nullptr && region->value_labels[0] == "Automatic", "v1: value label copied");
+    check(region != nullptr && region->value_labels[2].empty(), "v1: a missing value label is empty");
+    check(region != nullptr && region->category_key.empty(), "v1: no category");
 
     libretro_options_free(&options);
 }
@@ -93,13 +93,13 @@ static void test_v2_and_changes()
     definitions[1].default_value = "off";
 
     retro_core_options_v2 v2 = { categories, definitions };
-    check(libretro_options_register_v2(&options, &v2), "v2: register");
-    check(options.count == 2 && options.category_count == 1 && options.api_used == 2, "v2: counts and api");
-    check(std::strcmp(options.categories[0].label, "Video") == 0, "v2: category label");
+    libretro_options_register_v2(&options, &v2);
+    check(options.options.size() == 2 && options.categories.size() == 1 && options.api_used == 2, "v2: counts and api");
+    check(options.categories[0].label == "Video", "v2: category label");
 
     const LibretroOption* width = libretro_options_find(&options, "width");
-    check(width != nullptr && std::strcmp(width->category_key, "video") == 0, "v2: category key");
-    check(width != nullptr && std::strcmp(width->label_in_category, "Width") == 0, "v2: label inside category");
+    check(width != nullptr && width->category_key == "video", "v2: category key");
+    check(width != nullptr && width->label_in_category == "Width", "v2: label inside category");
 
     // A fresh list is not an "update".
     check(!libretro_options_take_update(&options), "no update after registering");
@@ -122,17 +122,17 @@ static void test_v2_and_changes()
 
     // The core declares its options again (some do, e.g. after loading content):
     // the user's value and visibility survive when still valid.
-    check(libretro_options_register_v2(&options, &v2), "v2: register again");
+    libretro_options_register_v2(&options, &v2);
     check(value_is(&options, "width", "720"), "value carried over on re-register");
     check(!libretro_options_find(&options, "turbo")->visible, "visibility carried over on re-register");
 
     // ...but not when the value no longer exists.
     definitions[0].values[1] = { "768", nullptr };
-    check(libretro_options_register_v2(&options, &v2), "v2: register with changed values");
+    libretro_options_register_v2(&options, &v2);
     check(value_is(&options, "width", "640"), "vanished value -> default");
 
     libretro_options_free(&options);
-    check(options.count == 0 && options.options == nullptr, "free resets");
+    check(options.options.empty() && options.categories.empty(), "free resets");
     check(libretro_options_get(&options, "width") == nullptr, "get after free");
 }
 

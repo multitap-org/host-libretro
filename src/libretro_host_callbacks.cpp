@@ -101,7 +101,6 @@ void RETRO_CALLCONV libretro_host_video_refresh_callback(const void* data, unsig
     // NULL = "same image as last frame" (we said yes to GET_CAN_DUPE). Keep the old copy.
     if (data == nullptr)
     {
-        host->video.duplicates++;
         host->stats.video_duplicates++;
         return;
     }

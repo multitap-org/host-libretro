@@ -81,7 +81,7 @@ bool libretro_host_keyboard_event(LibretroHost* host, bool down, unsigned keycod
     host->keyboard_callback(down, keycode, character, modifiers);
     libretro_host_leave(host);
 
-    uint8_t data[11] = {};
+    uint8_t data[LIBRETRO_KEYBOARD_EVENT_SIZE] = {};
     data[0] = down ? 1 : 0;
     for (uint32_t i = 0; i < 4; i++)
     {
@@ -144,12 +144,13 @@ bool libretro_host_replay_event(LibretroHost* host, LibretroHostEvent event, con
         {
             return false;
         }
-        return libretro_host_set_option(host, reinterpret_cast<const char*>(data),
-                                        reinterpret_cast<const char*>(data + key_size));
+        // Bytes to chars: same representation, through void* (STYLE.md: no reinterpret_cast).
+        const char* key = static_cast<const char*>(static_cast<const void*>(data));
+        return libretro_host_set_option(host, key, key + key_size);
     }
     if (event == LibretroHostEvent::keyboard)
     {
-        if (size != 11)
+        if (size != LIBRETRO_KEYBOARD_EVENT_SIZE)
         {
             return false;
         }
@@ -169,7 +170,8 @@ bool libretro_host_replay_event(LibretroHost* host, LibretroHostEvent event, con
         {
             return false;
         }
-        libretro_host_text_input_answer(host, data[0] != 0 ? reinterpret_cast<const char*>(data + 1) : nullptr);
+        const char* text = static_cast<const char*>(static_cast<const void*>(data + 1));
+        libretro_host_text_input_answer(host, data[0] != 0 ? text : nullptr);
         return true;
     }
     return event == LibretroHostEvent::state_loaded;

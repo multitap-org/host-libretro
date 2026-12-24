@@ -25,8 +25,8 @@ retro_set_rumble_state_t libretro_host_rumble_callback();
 
 // libretro_host.cpp
 bool libretro_host_copy_path(char* destination, size_t destination_size, const char* source, const char* what);
-bool libretro_host_claim_library(const DynamicLibrary* library);
-void libretro_host_release_library(const DynamicLibrary* library);
+LibretroCoreError libretro_host_open_core(LibretroHost* host, unsigned* api_version);
+void* libretro_host_memory_region(LibretroHost* host, unsigned id, size_t* size);
 
 // libretro_host_files.cpp
 bool libretro_host_game_file_path(const LibretroHost* host, const char* directory, const char* extension, char* out, size_t out_size);

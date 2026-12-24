@@ -1,93 +1,20 @@
+// A core's options, whichever of the three APIs it declares them with (v0, v1, v2): one
+// list for all, the values carried over or taken from the saved ones, and the lookups
+// and changes on that list.
+
 #include "libretro_options.h"
 
 #include <cstring>
-#include <new>
 
 #include "host_log.h"
 
-// ---------------------------------------------------------------------------
-// Strings
-// ---------------------------------------------------------------------------
-
-// nullptr in, nullptr out. Returns false only if the allocation failed.
-static bool copy_string(char** destination, const char* source)
+static std::string text_or_empty(const char* text)
 {
-    *destination = nullptr;
-    if (source == nullptr)
-    {
-        return true;
-    }
-    size_t length = std::strlen(source);
-    char* copy = new (std::nothrow) char[length + 1];
-    if (copy == nullptr)
-    {
-        return false;
-    }
-    std::memcpy(copy, source, length + 1);
-    *destination = copy;
-    return true;
-}
-
-static bool same_text(const char* a, const char* b)
-{
-    return a != nullptr && b != nullptr && std::strcmp(a, b) == 0;
-}
-
-// ---------------------------------------------------------------------------
-// Freeing
-// ---------------------------------------------------------------------------
-
-static void free_option(LibretroOption* option)
-{
-    delete[] option->key;
-    delete[] option->label;
-    delete[] option->label_in_category;
-    delete[] option->info;
-    delete[] option->category_key;
-    for (uint32_t i = 0; i < option->value_count; i++)
-    {
-        delete[] option->values[i];
-        delete[] option->value_labels[i];
-    }
-    delete[] option->values;
-    delete[] option->value_labels;
-    *option = LibretroOption{};
-}
-
-static void free_lists(LibretroOption* list, uint32_t count, LibretroOptionCategory* categories, uint32_t category_count)
-{
-    for (uint32_t i = 0; i < count; i++)
-    {
-        free_option(&list[i]);
-    }
-    delete[] list;
-    for (uint32_t i = 0; i < category_count; i++)
-    {
-        delete[] categories[i].key;
-        delete[] categories[i].label;
-        delete[] categories[i].info;
-    }
-    delete[] categories;
-}
-
-static void free_saved(LibretroOptions* options)
-{
-    for (uint32_t i = 0; i < options->saved_count; i++)
-    {
-        delete[] options->saved_keys[i];
-        delete[] options->saved_values[i];
-    }
-    delete[] options->saved_keys;
-    delete[] options->saved_values;
-    options->saved_keys = nullptr;
-    options->saved_values = nullptr;
-    options->saved_count = 0;
+    return text != nullptr ? std::string(text) : std::string();
 }
 
 void libretro_options_free(LibretroOptions* options)
 {
-    free_lists(options->options, options->count, options->categories, options->category_count);
-    free_saved(options);
     *options = LibretroOptions{};
 }
 
@@ -95,7 +22,8 @@ void libretro_options_free(LibretroOptions* options)
 // One format for all three APIs
 // ---------------------------------------------------------------------------
 
-// What every API boils down to, still pointing at the core's (or our scratch) memory.
+// What every API boils down to, still pointing at the core's (or our scratch)
+// memory: a text may be nullptr.
 struct OptionSource
 {
     const char*                   key               = nullptr;
@@ -117,7 +45,20 @@ static uint32_t count_values(const retro_core_option_value* values)
     return count;
 }
 
-// Copies one source into `option`. Returns false on a bad definition (logged) or no memory.
+// The index of `value` in the option's values, or -1 (also for nullptr).
+static int32_t value_index(const LibretroOption* option, const char* value)
+{
+    for (size_t i = 0; value != nullptr && i < option->values.size(); i++)
+    {
+        if (option->values[i] == value)
+        {
+            return static_cast<int32_t>(i);
+        }
+    }
+    return -1;
+}
+
+// Copies one source into `option`. Returns false on a bad definition (logged).
 static bool build_option(LibretroOption* option, const OptionSource* source)
 {
     uint32_t value_count = count_values(source->values);
@@ -127,50 +68,27 @@ static bool build_option(LibretroOption* option, const OptionSource* source)
         return false;
     }
 
-    option->values = new (std::nothrow) char*[value_count]();
-    option->value_labels = new (std::nothrow) char*[value_count]();
-    if (option->values == nullptr || option->value_labels == nullptr)
+    option->key               = source->key;
+    option->label             = source->label != nullptr ? source->label : source->key;
+    option->label_in_category = text_or_empty(source->label_in_category);
+    option->info              = text_or_empty(source->info);
+    option->category_key      = text_or_empty(source->category_key);
+    option->values.reserve(value_count);
+    option->value_labels.reserve(value_count);
+    for (uint32_t i = 0; i < value_count; i++)
     {
-        delete[] option->values;
-        delete[] option->value_labels;
-        option->values = nullptr;
-        option->value_labels = nullptr;
-        return false;
-    }
-    option->value_count = value_count;
-
-    bool ok = copy_string(&option->key, source->key) &&
-              copy_string(&option->label, source->label != nullptr ? source->label : source->key) &&
-              copy_string(&option->label_in_category, source->label_in_category) &&
-              copy_string(&option->info, source->info) &&
-              copy_string(&option->category_key, source->category_key);
-    for (uint32_t i = 0; ok && i < value_count; i++)
-    {
-        ok = copy_string(&option->values[i], source->values[i].value) &&
-             copy_string(&option->value_labels[i], source->values[i].label);
-    }
-    if (!ok)
-    {
-        return false;
+        option->values.push_back(source->values[i].value);
+        option->value_labels.push_back(text_or_empty(source->values[i].label));
     }
 
     // A default that isn't one of the values: use the first, like other frontends do.
-    option->default_index = 0;
-    bool default_found = false;
-    for (uint32_t i = 0; i < value_count; i++)
-    {
-        if (same_text(option->values[i], source->default_value))
-        {
-            option->default_index = i;
-            default_found = true;
-            break;
-        }
-    }
-    if (!default_found && source->default_value != nullptr)
+    int32_t default_index = value_index(option, source->default_value);
+    if (default_index < 0 && source->default_value != nullptr)
     {
         host_log(LogLevel::warning, "Core option %s: default '%s' is not one of its values; using '%s'",
-                 option->key, source->default_value, option->values[0]);
+                 option->key.c_str(), source->default_value, option->values[0].c_str());
     }
+    option->default_index = default_index >= 0 ? static_cast<uint32_t>(default_index) : 0;
     option->current_index = option->default_index;
     option->visible = true;
     return true;
@@ -180,19 +98,15 @@ static bool build_option(LibretroOption* option, const OptionSource* source)
 // of its values) and its visibility. Returns false for a new option.
 static bool carry_over_value(LibretroOption* option, const LibretroOptions* previous)
 {
-    const LibretroOption* old_option = libretro_options_find(previous, option->key);
+    const LibretroOption* old_option = libretro_options_find(previous, option->key.c_str());
     if (old_option == nullptr)
     {
         return false;
     }
-    const char* old_value = old_option->values[old_option->current_index];
-    for (uint32_t i = 0; i < option->value_count; i++)
+    int32_t index = value_index(option, old_option->values[old_option->current_index].c_str());
+    if (index >= 0)
     {
-        if (same_text(option->values[i], old_value))
-        {
-            option->current_index = i;
-            break;
-        }
+        option->current_index = static_cast<uint32_t>(index);
     }
     option->visible = old_option->visible;
     return true;
@@ -201,217 +115,146 @@ static bool carry_over_value(LibretroOption* option, const LibretroOptions* prev
 // A new option takes the frontend's saved value, when there is a valid one.
 static void apply_saved_value(LibretroOption* option, const LibretroOptions* options)
 {
-    for (uint32_t i = 0; i < options->saved_count; i++)
+    for (size_t i = 0; i < options->saved.size(); i++)
     {
-        if (!same_text(options->saved_keys[i], option->key))
+        const LibretroSavedOption* saved = &options->saved[i];
+        if (saved->key != option->key)
         {
             continue;
         }
-        for (uint32_t v = 0; v < option->value_count; v++)
+        int32_t index = value_index(option, saved->value.c_str());
+        if (index >= 0)
         {
-            if (same_text(option->values[v], options->saved_values[i]))
-            {
-                option->current_index = v;
-                return;
-            }
+            option->current_index = static_cast<uint32_t>(index);
+            return;
         }
         host_log(LogLevel::warning, "Saved value \"%s\" for core option %s is not one of its values; using the default",
-                 options->saved_values[i], option->key);
+                 saved->value.c_str(), option->key.c_str());
         return;
     }
 }
 
-bool libretro_options_set_saved(LibretroOptions* options, const LibretroOptionValue* values, uint32_t count)
+void libretro_options_set_saved(LibretroOptions* options, const LibretroOptionValue* values, uint32_t count)
 {
-    free_saved(options);
-    if (count == 0)
-    {
-        return true;
-    }
-    options->saved_keys = new (std::nothrow) char*[count]();
-    options->saved_values = new (std::nothrow) char*[count]();
-    if (options->saved_keys == nullptr || options->saved_values == nullptr)
-    {
-        delete[] options->saved_keys;
-        delete[] options->saved_values;
-        options->saved_keys = nullptr;
-        options->saved_values = nullptr;
-        return false;
-    }
-    options->saved_count = count;
+    options->saved.clear();
     for (uint32_t i = 0; i < count; i++)
     {
-        if (!copy_string(&options->saved_keys[i], values[i].key != nullptr ? values[i].key : "") ||
-            !copy_string(&options->saved_values[i], values[i].value != nullptr ? values[i].value : ""))
-        {
-            free_saved(options);
-            return false;
-        }
+        LibretroSavedOption saved;
+        saved.key = text_or_empty(values[i].key);
+        saved.value = text_or_empty(values[i].value);
+        options->saved.push_back(saved);
     }
-    return true;
 }
 
-// Builds a complete new list from `sources`, then swaps it in. On failure the old list stays.
-static bool install(LibretroOptions* options, const OptionSource* sources, uint32_t source_count,
+// Builds a complete new list from `sources`, then swaps it in.
+static void install(LibretroOptions* options, const std::vector<OptionSource>* sources,
                     const retro_core_option_v2_category* categories, uint32_t api)
 {
-    uint32_t category_count = 0;
-    while (categories != nullptr && categories[category_count].key != nullptr)
-    {
-        category_count++;
-    }
-
-    LibretroOption* list = source_count > 0 ? new (std::nothrow) LibretroOption[source_count] : nullptr;
-    LibretroOptionCategory* category_list =
-        category_count > 0 ? new (std::nothrow) LibretroOptionCategory[category_count] : nullptr;
-    if ((source_count > 0 && list == nullptr) || (category_count > 0 && category_list == nullptr))
-    {
-        delete[] list;
-        delete[] category_list;
-        host_log(LogLevel::error, "Out of memory storing %u core options", source_count);
-        return false;
-    }
-
     // Bad definitions are skipped (logged), not fatal: the rest still works.
-    uint32_t count = 0;
-    for (uint32_t i = 0; i < source_count; i++)
+    std::vector<LibretroOption> list;
+    list.reserve(sources->size());
+    for (size_t i = 0; i < sources->size(); i++)
     {
+        const OptionSource* source = &(*sources)[i];
         bool duplicate = false;
-        for (uint32_t j = 0; j < count; j++)
+        for (size_t j = 0; j < list.size() && !duplicate; j++)
         {
-            if (same_text(list[j].key, sources[i].key))
-            {
-                duplicate = true;
-                break;
-            }
+            duplicate = list[j].key == source->key;
         }
         if (duplicate)
         {
-            host_log(LogLevel::warning, "Core option %s is defined twice; the second one is ignored", sources[i].key);
+            host_log(LogLevel::warning, "Core option %s is defined twice; the second one is ignored", source->key);
             continue;
         }
-        if (!build_option(&list[count], &sources[i]))
+        list.push_back(LibretroOption{});
+        LibretroOption* option = &list.back();
+        if (!build_option(option, source))
         {
-            free_option(&list[count]);
+            list.pop_back();
             continue;
         }
-        if (!carry_over_value(&list[count], options))
+        if (!carry_over_value(option, options))
         {
-            apply_saved_value(&list[count], options);
+            apply_saved_value(option, options);
         }
-        count++;
     }
 
-    bool ok = true;
-    for (uint32_t i = 0; i < category_count; i++)
+    std::vector<LibretroOptionCategory> category_list;
+    for (uint32_t i = 0; categories != nullptr && categories[i].key != nullptr; i++)
     {
-        ok = ok && copy_string(&category_list[i].key, categories[i].key) &&
-             copy_string(&category_list[i].label, categories[i].desc != nullptr ? categories[i].desc : categories[i].key) &&
-             copy_string(&category_list[i].info, categories[i].info);
-    }
-    if (!ok)
-    {
-        free_lists(list, count, category_list, category_count);
-        host_log(LogLevel::error, "Out of memory storing core option categories");
-        return false;
+        LibretroOptionCategory category;
+        category.key = categories[i].key;
+        category.label = categories[i].desc != nullptr ? categories[i].desc : categories[i].key;
+        category.info = text_or_empty(categories[i].info);
+        category_list.push_back(category);
     }
 
     // Swap in. The core will read values on its own; a fresh list isn't an "update".
-    free_lists(options->options, options->count, options->categories, options->category_count);
-    options->options = list;
-    options->count = count;
-    options->categories = category_list;
-    options->category_count = category_count;
+    options->options.swap(list);
+    options->categories.swap(category_list);
     options->api_used = api;
     options->serial++;
-    return true;
 }
 
 // ---------------------------------------------------------------------------
 // v2 and v1: already structured
 // ---------------------------------------------------------------------------
 
-bool libretro_options_register_v2(LibretroOptions* options, const retro_core_options_v2* definitions)
+void libretro_options_register_v2(LibretroOptions* options, const retro_core_options_v2* definitions)
 {
-    uint32_t count = 0;
-    while (definitions->definitions != nullptr && definitions->definitions[count].key != nullptr)
-    {
-        count++;
-    }
-
-    OptionSource* sources = count > 0 ? new (std::nothrow) OptionSource[count] : nullptr;
-    if (count > 0 && sources == nullptr)
-    {
-        return false;
-    }
-    for (uint32_t i = 0; i < count; i++)
+    std::vector<OptionSource> sources;
+    for (uint32_t i = 0; definitions->definitions != nullptr && definitions->definitions[i].key != nullptr; i++)
     {
         const retro_core_option_v2_definition* definition = &definitions->definitions[i];
-        sources[i].key               = definition->key;
-        sources[i].label             = definition->desc;
-        sources[i].label_in_category = definition->desc_categorized;
-        sources[i].info              = definition->info;   // info_categorized not used yet
-        sources[i].category_key      = definition->category_key;
-        sources[i].values            = definition->values;
-        sources[i].default_value     = definition->default_value;
+        OptionSource source = {};
+        source.key               = definition->key;
+        source.label             = definition->desc;
+        source.label_in_category = definition->desc_categorized;
+        source.info              = definition->info;   // info_categorized not used yet
+        source.category_key      = definition->category_key;
+        source.values            = definition->values;
+        source.default_value     = definition->default_value;
+        sources.push_back(source);
     }
-
-    bool ok = install(options, sources, count, definitions->categories, 2);
-    delete[] sources;
-    return ok;
+    install(options, &sources, definitions->categories, 2);
 }
 
-bool libretro_options_register_v1(LibretroOptions* options, const retro_core_option_definition* definitions)
+void libretro_options_register_v1(LibretroOptions* options, const retro_core_option_definition* definitions)
 {
-    uint32_t count = 0;
-    while (definitions[count].key != nullptr)
+    std::vector<OptionSource> sources;
+    for (uint32_t i = 0; definitions[i].key != nullptr; i++)
     {
-        count++;
+        OptionSource source = {};
+        source.key           = definitions[i].key;
+        source.label         = definitions[i].desc;
+        source.info          = definitions[i].info;
+        source.values        = definitions[i].values;
+        source.default_value = definitions[i].default_value;
+        sources.push_back(source);
     }
-
-    OptionSource* sources = count > 0 ? new (std::nothrow) OptionSource[count] : nullptr;
-    if (count > 0 && sources == nullptr)
-    {
-        return false;
-    }
-    for (uint32_t i = 0; i < count; i++)
-    {
-        sources[i].key           = definitions[i].key;
-        sources[i].label         = definitions[i].desc;
-        sources[i].info          = definitions[i].info;
-        sources[i].values        = definitions[i].values;
-        sources[i].default_value = definitions[i].default_value;
-    }
-
-    bool ok = install(options, sources, count, nullptr, 1);
-    delete[] sources;
-    return ok;
+    install(options, &sources, nullptr, 1);
 }
 
 // ---------------------------------------------------------------------------
 // v0: "Label; first|second|third"
 // ---------------------------------------------------------------------------
 
-bool libretro_options_register_v0(LibretroOptions* options, const retro_variable* variables)
+void libretro_options_register_v0(LibretroOptions* options, const retro_variable* variables)
 {
-    uint32_t count = 0;
+    size_t count = 0;
     while (variables[count].key != nullptr)
     {
         count++;
     }
 
     // Scratch: a writable copy of each "value" string (split in place) and a
-    // value array per variable pointing into it. install() copies everything,
-    // so all of this is freed at the end.
-    OptionSource* sources = count > 0 ? new (std::nothrow) OptionSource[count] : nullptr;
-    char** texts = count > 0 ? new (std::nothrow) char*[count]() : nullptr;
-    retro_core_option_value* value_arrays =
-        count > 0 ? new (std::nothrow) retro_core_option_value[static_cast<size_t>(count) * RETRO_NUM_CORE_OPTION_VALUES_MAX]()
-                  : nullptr;
-    bool ok = count == 0 || (sources != nullptr && texts != nullptr && value_arrays != nullptr);
+    // value array per variable pointing into it. Both sized once, so the
+    // pointers stay good; install() copies everything.
+    std::vector<OptionSource> sources;
+    std::vector<std::string> texts(count);
+    std::vector<retro_core_option_value> value_arrays(count * RETRO_NUM_CORE_OPTION_VALUES_MAX);
 
-    uint32_t used = 0;
-    for (uint32_t i = 0; ok && i < count; i++)
+    for (size_t i = 0; i < count; i++)
     {
         const char* key = variables[i].key;
         const char* text = variables[i].value;
@@ -422,18 +265,14 @@ bool libretro_options_register_v0(LibretroOptions* options, const retro_variable
                      text != nullptr ? text : "(null)");
             continue;
         }
-        if (!copy_string(&texts[i], text))
-        {
-            ok = false;
-            break;
-        }
 
-        char* label = texts[i];
-        char* list = texts[i] + (separator - text);
+        texts[i] = text;
+        char* label = texts[i].data();
+        char* list = label + (separator - text);
         *list = '\0';      // ends the label at ';'
         list += 2;         // skips "; "
 
-        retro_core_option_value* values = &value_arrays[static_cast<size_t>(used) * RETRO_NUM_CORE_OPTION_VALUES_MAX];
+        retro_core_option_value* values = &value_arrays[i * RETRO_NUM_CORE_OPTION_VALUES_MAX];
         uint32_t value_count = 0;
         char* cursor = list;
         while (*cursor != '\0' && value_count < RETRO_NUM_CORE_OPTION_VALUES_MAX - 1)
@@ -455,105 +294,79 @@ bool libretro_options_register_v0(LibretroOptions* options, const retro_variable
             cursor = bar + 1;
         }
 
-        sources[used].key           = key;
-        sources[used].label         = label;
-        sources[used].values        = values;
-        sources[used].default_value = value_count > 0 ? values[0].value : nullptr;   // v0: first = default
-        used++;
+        OptionSource source = {};
+        source.key           = key;
+        source.label         = label;
+        source.values        = values;
+        source.default_value = value_count > 0 ? values[0].value : nullptr;   // v0: first = default
+        sources.push_back(source);
     }
-
-    if (ok)
-    {
-        ok = install(options, sources, used, nullptr, 0);
-    }
-    else
-    {
-        host_log(LogLevel::error, "Out of memory reading SET_VARIABLES");
-    }
-
-    for (uint32_t i = 0; texts != nullptr && i < count; i++)
-    {
-        delete[] texts[i];
-    }
-    delete[] texts;
-    delete[] value_arrays;
-    delete[] sources;
-    return ok;
+    install(options, &sources, nullptr, 0);
 }
 
 // ---------------------------------------------------------------------------
 // Lookups and changes
 // ---------------------------------------------------------------------------
 
-const LibretroOption* libretro_options_find(const LibretroOptions* options, const char* key)
+// The index of the option called `key`, or -1 (also for nullptr).
+static int32_t option_index(const LibretroOptions* options, const char* key)
 {
-    if (key == nullptr)
+    for (size_t i = 0; key != nullptr && i < options->options.size(); i++)
     {
-        return nullptr;
-    }
-    for (uint32_t i = 0; i < options->count; i++)
-    {
-        if (same_text(options->options[i].key, key))
+        if (options->options[i].key == key)
         {
-            return &options->options[i];
+            return static_cast<int32_t>(i);
         }
     }
-    return nullptr;
+    return -1;
+}
+
+const LibretroOption* libretro_options_find(const LibretroOptions* options, const char* key)
+{
+    int32_t index = option_index(options, key);
+    return index >= 0 ? &options->options[static_cast<size_t>(index)] : nullptr;
 }
 
 const char* libretro_options_get(const LibretroOptions* options, const char* key)
 {
     const LibretroOption* option = libretro_options_find(options, key);
-    return option != nullptr ? option->values[option->current_index] : nullptr;
+    return option != nullptr ? option->values[option->current_index].c_str() : nullptr;
 }
 
 bool libretro_options_set(LibretroOptions* options, const char* key, const char* value)
 {
-    // find() returns const for readers; here we own the list, so look it up directly.
-    LibretroOption* option = nullptr;
-    for (uint32_t i = 0; key != nullptr && i < options->count; i++)
-    {
-        if (same_text(options->options[i].key, key))
-        {
-            option = &options->options[i];
-            break;
-        }
-    }
-    if (option == nullptr)
+    int32_t index = option_index(options, key);
+    if (index < 0)
     {
         host_log(LogLevel::warning, "Option %s: no such option", key != nullptr ? key : "(null)");
         return false;
     }
-
-    for (uint32_t i = 0; i < option->value_count; i++)
+    LibretroOption* option = &options->options[static_cast<size_t>(index)];
+    int32_t chosen = value_index(option, value);
+    if (chosen < 0)
     {
-        if (same_text(option->values[i], value))
-        {
-            if (option->current_index != i)
-            {
-                option->current_index = i;
-                options->updated = true;
-                host_log(LogLevel::info, "Option %s = %s", option->key, option->values[i]);
-            }
-            return true;
-        }
+        host_log(LogLevel::warning, "Option %s: '%s' is not one of its values", option->key.c_str(),
+                 value != nullptr ? value : "(null)");
+        return false;
     }
-    host_log(LogLevel::warning, "Option %s: '%s' is not one of its values", option->key,
-             value != nullptr ? value : "(null)");
-    return false;
+    if (option->current_index != static_cast<uint32_t>(chosen))
+    {
+        option->current_index = static_cast<uint32_t>(chosen);
+        options->updated = true;
+        host_log(LogLevel::info, "Option %s = %s", option->key.c_str(), option->values[option->current_index].c_str());
+    }
+    return true;
 }
 
 bool libretro_options_set_visible(LibretroOptions* options, const char* key, bool visible)
 {
-    for (uint32_t i = 0; key != nullptr && i < options->count; i++)
+    int32_t index = option_index(options, key);
+    if (index < 0)
     {
-        if (same_text(options->options[i].key, key))
-        {
-            options->options[i].visible = visible;
-            return true;
-        }
+        return false;
     }
-    return false;
+    options->options[static_cast<size_t>(index)].visible = visible;
+    return true;
 }
 
 bool libretro_options_take_update(LibretroOptions* options)

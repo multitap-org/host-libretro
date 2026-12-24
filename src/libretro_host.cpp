@@ -75,12 +75,12 @@ static std::vector<void*> g_claimed;
 
 // After opening: false if another host has it open (the caller closes its own
 // open and refuses).
-bool libretro_host_claim_library(const DynamicLibrary* library)
+static bool claim_library(const DynamicLibrary* library)
 {
     std::lock_guard<std::mutex> guard(g_claimed_lock);
-    for (void* handle : g_claimed)
+    for (size_t i = 0; i < g_claimed.size(); i++)
     {
-        if (handle == library->handle)
+        if (g_claimed[i] == library->handle)
         {
             return false;
         }
@@ -90,7 +90,7 @@ bool libretro_host_claim_library(const DynamicLibrary* library)
 }
 
 // Before closing. A library never claimed is fine.
-void libretro_host_release_library(const DynamicLibrary* library)
+static void release_library(const DynamicLibrary* library)
 {
     std::lock_guard<std::mutex> guard(g_claimed_lock);
     for (size_t i = 0; i < g_claimed.size(); i++)
@@ -101,6 +101,39 @@ void libretro_host_release_library(const DynamicLibrary* library)
             return;
         }
     }
+}
+
+// Opens the core at host->core_path: its library and every retro_* function,
+// claimed for this host, and its libretro version, which goes to
+// `*api_version` (0 when it wasn't reached). `none` when the core is open and
+// ours; else the reason, and nothing stays open. Nothing else of the core has
+// run yet. A load goes on from here, and so does a peek (libretro_host_peek.cpp).
+LibretroCoreError libretro_host_open_core(LibretroHost* host, unsigned* api_version)
+{
+    *api_version = 0;
+    bool missing_symbol = false;
+    if (!libretro_core_load(&host->core, host->core_path, &missing_symbol))
+    {
+        return missing_symbol ? LibretroCoreError::missing_symbol : LibretroCoreError::cant_load;
+    }
+    // Opening a library that's open already only counts one more user (no
+    // constructor runs again), so this is checked after: the handle is the
+    // library's, however the path was spelled.
+    if (!claim_library(&host->core.library))
+    {
+        libretro_core_unload(&host->core);
+        return LibretroCoreError::already_loaded;
+    }
+    libretro_host_enter(host);
+    *api_version = host->core.retro_api_version();
+    libretro_host_leave(host);
+    if (*api_version != RETRO_API_VERSION)
+    {
+        release_library(&host->core.library);
+        libretro_core_unload(&host->core);
+        return LibretroCoreError::api_version;
+    }
+    return LibretroCoreError::none;
 }
 
 bool libretro_host_load_core(LibretroHost* host, const char* core_path, const LibretroHostConfig* config)
@@ -136,44 +169,26 @@ bool libretro_host_load_core(LibretroHost* host, const char* core_path, const Li
     host->savestate_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
     host->text_input = LibretroTextInput{};
     // Also before set_environment: that's where cores declare their options.
-    if (!libretro_options_set_saved(&host->options, config->saved_options, config->saved_option_count))
-    {
-        host_log(LogLevel::error, "Out of memory keeping %u saved core options", config->saved_option_count);
-        host->load_error = LibretroCoreError::unknown;
-        return false;
-    }
+    libretro_options_set_saved(&host->options, config->saved_options, config->saved_option_count);
 
     host_log(LogLevel::info, "Loading core %s", host->core_path);
-    bool missing_symbol = false;
-    if (!libretro_core_load_why(&host->core, host->core_path, &missing_symbol))
-    {
-        host->load_error = missing_symbol ? LibretroCoreError::missing_symbol : LibretroCoreError::cant_load;
-        return false;
-    }
-    // Opening a library that's open already only counts one more user (no
-    // constructor runs again), so this is checked after: the handle is the
-    // library's, however the path was spelled.
-    if (!libretro_host_claim_library(&host->core.library))
+    unsigned api_version = 0;
+    host->load_error = libretro_host_open_core(host, &api_version);
+    if (host->load_error == LibretroCoreError::already_loaded)
     {
         host_log(LogLevel::error, "Core %s is already loaded in this app (another host runs it): not loaded twice",
                  host->core_path);
-        libretro_core_unload(&host->core);
-        host->load_error = LibretroCoreError::already_loaded;
-        return false;
+    }
+    else if (host->load_error == LibretroCoreError::api_version)
+    {
+        host_log(LogLevel::error, "Core uses libretro API version %u, we support %u", api_version, RETRO_API_VERSION);
+    }
+    if (host->load_error != LibretroCoreError::none)
+    {
+        return false;   // (a library that can't be opened, or a missing symbol, is logged where it's found)
     }
 
     libretro_host_enter(host);
-
-    unsigned api_version = host->core.retro_api_version();
-    if (api_version != RETRO_API_VERSION)
-    {
-        libretro_host_leave(host);
-        host_log(LogLevel::error, "Core uses libretro API version %u, we support %u", api_version, RETRO_API_VERSION);
-        libretro_host_release_library(&host->core.library);
-        libretro_core_unload(&host->core);
-        host->load_error = LibretroCoreError::api_version;
-        return false;
-    }
 
     // Order matters: set_environment must come before anything else, cores
     // already call the environment from inside it (SET_SUPPORT_NO_GAME, options...).
@@ -192,7 +207,6 @@ bool libretro_host_load_core(LibretroHost* host, const char* core_path, const Li
     host->core.retro_set_input_state(libretro_host_input_state_callback);
 
     libretro_host_leave(host);
-    host->load_error = LibretroCoreError::none;
 
     host_log(LogLevel::info, "Core: %s %s", safe_string(host->system_info.library_name),
              safe_string(host->system_info.library_version));
@@ -499,7 +513,7 @@ void libretro_host_unload_core(LibretroHost* host)
     if (host->core.library.handle != nullptr)
     {
         host_log(host->peeking ? LogLevel::debug : LogLevel::info, "Unloading core %s", host->core_path);
-        libretro_host_release_library(&host->core.library);
+        release_library(&host->core.library);
         libretro_core_unload(&host->core);
     }
 
@@ -560,22 +574,35 @@ void libretro_host_set_savestate_context(LibretroHost* host, retro_savestate_con
     host->savestate_context = context;
 }
 
+// The core's buffer for a memory region, or nullptr (size 0) if it has none.
+void* libretro_host_memory_region(LibretroHost* host, unsigned id, size_t* size)
+{
+    libretro_host_enter(host);
+    void* data = host->core.retro_get_memory_data(id);
+    *size = host->core.retro_get_memory_size(id);
+    libretro_host_leave(host);
+    if (data == nullptr || *size == 0)
+    {
+        *size = 0;
+        return nullptr;
+    }
+    return data;
+}
+
 bool libretro_host_memory(LibretroHost* host, unsigned id, const uint8_t** data, size_t* size)
 {
-    if (!host->game_loaded || host->core.retro_get_memory_data == nullptr || host->core.retro_get_memory_size == nullptr)
+    if (!host->game_loaded)
     {
         return false;
     }
-    libretro_host_enter(host);
-    void* memory = host->core.retro_get_memory_data(id);
-    size_t memory_size = host->core.retro_get_memory_size(id);
-    libretro_host_leave(host);
-    if (memory == nullptr || memory_size == 0)
+    size_t region_size = 0;
+    void* region = libretro_host_memory_region(host, id, &region_size);
+    if (region == nullptr)
     {
-        return false;
+        return false;   // *data and *size stay as the caller had them
     }
-    *data = static_cast<const uint8_t*>(memory);
-    *size = memory_size;
+    *data = static_cast<const uint8_t*>(region);
+    *size = region_size;
     return true;
 }
 

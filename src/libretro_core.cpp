@@ -1,3 +1,6 @@
+// Opening a core's library and finding its retro_* functions, one by one, and closing
+// it again. What is called when is in libretro_host.cpp.
+
 #include "libretro_core.h"
 
 #include "host_log.h"
@@ -13,13 +16,7 @@ static bool check_symbol(GenericFunction function, const char* name, const char*
     return true;
 }
 
-bool libretro_core_load(LibretroCore* core, const char* path)
-{
-    bool missing_symbol = false;
-    return libretro_core_load_why(core, path, &missing_symbol);
-}
-
-bool libretro_core_load_why(LibretroCore* core, const char* path, bool* missing_symbol)
+bool libretro_core_load(LibretroCore* core, const char* path, bool* missing_symbol)
 {
     *missing_symbol = false;
     if (!dynamic_library_open(&core->library, path))

@@ -64,7 +64,7 @@ add_executable(libretro_core_info tools/core_info.cpp)
 target_link_libraries(libretro_core_info PRIVATE host_libretro)
 multitap_set_project_flags(libretro_core_info)
 
-# Development tool (link-poc): two consoles of one core and game, joined by the
+# Development tool: two consoles of one core and game, joined by the
 # link cable over the link session, headless (cores/smoke/gb_link.asm for SameBoy).
 add_executable(libretro_link_pair tools/link_pair.cpp)
 target_link_libraries(libretro_link_pair PRIVATE host_libretro)

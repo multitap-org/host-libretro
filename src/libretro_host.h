@@ -25,6 +25,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "libretro.h"
@@ -55,6 +56,9 @@ enum class LibretroHostEvent : uint8_t
     text_answer,    // data: answered (1) then the text and '\0' (cancelled: just 0)
     state_loaded,   // a savestate replaced the game's state (no data); never replayed
 };
+
+// The size of a keyboard event's data, laid out as LibretroHostEvent::keyboard says.
+constexpr uint32_t LIBRETRO_KEYBOARD_EVENT_SIZE = 11;
 
 // Called after the event reached the core. `data` lives only during the call.
 typedef void (*LibretroHostEventListener)(void* userdata, LibretroHostEvent event, const uint8_t* data, uint32_t size);
@@ -258,7 +262,6 @@ struct LibretroHost
     bool               shutdown_requested = false;
     bool               fast_forwarding    = false;   // what GET_FASTFORWARDING answers (libretro_host_set_fast_forward)
     bool               peeking            = false;   // libretro_host_peek_core: environment calls logged at debug level only
-    unsigned           performance_level  = 0;
 
     // Multitap's run-ahead extension (libretro_extensions.h): a core with its
     // own run-ahead lets the frontend drive it instead of a core option.
@@ -364,6 +367,12 @@ bool libretro_host_run_frame(LibretroHost* host);
 // A core's short name, as save files and settings use it: "snes9x" from
 // ".../snes9x_libretro.so". False if it doesn't fit in `out`.
 bool libretro_core_short_name(const char* core_path, char* out, size_t out_size);
+
+// The name a subsystem start goes by: its files' names joined with " + "
+// ("SGB + Tetris"), empty ones left out. False, and `out` empty, if there is
+// none or it doesn't fit. One rule for the savestates' names (the host) and
+// the core options' game layer (core_session_special_game_name).
+bool libretro_join_game_names(const std::vector<std::string>* names, char* out, size_t out_size);
 
 // Writes the core's save RAM (and RTC, if any) to <saves_directory>/<core>/<game>.srm
 // (.rtc) now. Also done automatically when the game is unloaded; call this too

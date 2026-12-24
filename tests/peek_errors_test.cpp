@@ -41,15 +41,17 @@ static void check_keys()
           "a key this version doesn't have reads as unknown");
     check(std::strcmp(libretro_core_error_key(LibretroCoreError::missing_symbol), "core_error_missing_symbol") == 0,
           "keys are core_error_<name>");
-    for (LibretroCoreError error : ALL)
+    const size_t count = sizeof(ALL) / sizeof(ALL[0]);
+    for (size_t i = 0; i < count; i++)
     {
+        LibretroCoreError error = ALL[i];
         const char* key = libretro_core_error_key(error);
         check(std::strncmp(key, "core_error_", 11) == 0, "each reason's key starts with core_error_");
         check(libretro_core_error_english(error)[0] != '\0', "each reason has English words");
         check(libretro_core_error_from_key(key) == error, "each key reads back as its reason");
-        for (LibretroCoreError other : ALL)
+        for (size_t other = 0; other < count; other++)
         {
-            check(other == error || std::strcmp(key, libretro_core_error_key(other)) != 0, "keys are distinct");
+            check(other == i || std::strcmp(key, libretro_core_error_key(ALL[other])) != 0, "keys are distinct");
         }
     }
 }
