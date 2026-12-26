@@ -23,23 +23,38 @@
 
 // Doesn't need the current host, so it's safe for cores that log from their
 // own threads.
-static void RETRO_CALLCONV core_log(enum retro_log_level level, const char* format, ...)
+static LogLevel core_log_level(enum retro_log_level level)
 {
-    LogLevel our_level = LogLevel::info;
     switch (level)
     {
-        case RETRO_LOG_DEBUG: our_level = LogLevel::debug;   break;
-        case RETRO_LOG_INFO:  our_level = LogLevel::info;    break;
-        case RETRO_LOG_WARN:  our_level = LogLevel::warning; break;
-        case RETRO_LOG_ERROR: our_level = LogLevel::error;   break;
-        default:              our_level = LogLevel::info;    break;
+        case RETRO_LOG_DEBUG: return LogLevel::debug;
+        case RETRO_LOG_INFO:  return LogLevel::info;
+        case RETRO_LOG_WARN:  return LogLevel::warning;
+        case RETRO_LOG_ERROR: return LogLevel::error;
+        default:              return LogLevel::info;
     }
+}
+
+static void RETRO_CALLCONV core_log(enum retro_log_level level, const char* format, ...)
+{
+    LogLevel our_level = core_log_level(level);
 
     // (A line below the cores' own floor is dropped there before it is
     // formatted: some cores log every frame.)
     va_list args;
     va_start(args, format);
     host_log_core_va(our_level, format, args);
+    va_end(args);
+}
+
+// A core's message (SET_MESSAGE_EXT) as one of its lines: at the level it
+// gave, under the cores' floor, like what it logs.
+static void core_message_line(LogLevel level, const char* format, ...) HOST_PRINTF_FORMAT(2, 3);
+static void core_message_line(LogLevel level, const char* format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    host_log_core_va(level, format, args);
     va_end(args);
 }
 
@@ -320,7 +335,21 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
                 return null_data(note, note_size);
             }
             const retro_message_ext* message = static_cast<const retro_message_ext*>(data);
-            host_log(LogLevel::info, "[core message] %s", message->msg != nullptr ? message->msg : "");
+            const char* text = message->msg != nullptr ? message->msg : "";
+            if (message->type == RETRO_MESSAGE_TYPE_STATUS)
+            {
+                // A status line is resent while it shows (melonDS DS: every
+                // frame): only a new one is logged.
+                if (host->last_status_message == text)
+                {
+                    return EnvironmentResult::handled;
+                }
+                host->last_status_message = text;
+            }
+            if (text[0] != '\0')
+            {
+                core_message_line(core_log_level(message->level), "[core message] %s", text);
+            }
             return EnvironmentResult::handled;
         }
 

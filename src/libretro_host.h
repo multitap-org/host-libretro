@@ -268,6 +268,9 @@ struct LibretroHost
     bool               shutdown_requested = false;
     bool               fast_forwarding    = false;   // what GET_FASTFORWARDING answers (libretro_host_set_fast_forward)
     bool               peeking            = false;   // libretro_host_peek_core: environment calls logged at debug level only
+    // The last status line the core sent (SET_MESSAGE_EXT, RETRO_MESSAGE_TYPE_STATUS):
+    // cores resend it every frame (melonDS DS), so it is logged only when it changes.
+    std::string        last_status_message;
 
     // Multitap's run-ahead extension (libretro_extensions.h): a core with its
     // own run-ahead lets the frontend drive it instead of a core option.

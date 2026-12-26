@@ -1,6 +1,7 @@
-// Checks two things of the host's callbacks: a core thread's calls (no current
-// host) are logged once, not at every sample; and a long text answer is kept
-// in the recorded event cut at a UTF-8 character, not through one.
+// Checks three things of the host's callbacks: a core thread's calls (no
+// current host) are logged once, not at every sample; a long text answer is
+// kept in the recorded event cut at a UTF-8 character, not through one; and a
+// core's status line resent every frame is logged only when it changes.
 //
 // Usage: host_libretro_callbacks_test <test core>
 // Exit code 0 = all checks passed. Each failure is printed.
@@ -68,6 +69,35 @@ static void audio_calls_without_a_host()
     libretro_host_video_refresh_callback(nullptr, 0, 0, 0);
 }
 
+// A core's status line resent every frame (melonDS DS's on-screen status),
+// then a new one, then the empty line it sent when it had nothing to show.
+static LibretroHost* g_status_host = nullptr;
+
+static void send_status(const char* text)
+{
+    retro_message_ext message = {};
+    message.msg = text;
+    message.duration = 60;
+    message.level = RETRO_LOG_WARN;   // above the cores' default floor, so each line shows
+    message.target = RETRO_MESSAGE_TARGET_OSD;
+    message.type = RETRO_MESSAGE_TYPE_STATUS;
+    message.progress = -1;
+    libretro_host_enter(g_status_host);
+    libretro_host_environment_callback(RETRO_ENVIRONMENT_SET_MESSAGE_EXT, &message);
+    libretro_host_leave(g_status_host);
+}
+
+static void status_lines()
+{
+    for (int i = 0; i < 100; i++)
+    {
+        send_status("Layout 1/2");
+    }
+    send_status("Layout 2/2");
+    send_status("");
+    send_status("");
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 3)
@@ -109,6 +139,12 @@ int main(int argc, char** argv)
         // Whole characters only: the text after the 'x' is pairs of C3 A9.
         check((length - 1) % 2 == 0 && g_data[length] == 0xA9, "the cut does not split a character");
     }
+
+    // A status line resent every frame: logged when it changes, not each time;
+    // an empty one is not logged. (The environment call's own line is at debug.)
+    g_status_host = host;
+    lines = log_lines_during(argv[2], status_lines);
+    check(lines == 2, "a status line is logged only when it changes");
 
     libretro_host_unload_core(host);
     delete host;
