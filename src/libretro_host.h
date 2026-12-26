@@ -331,7 +331,9 @@ void libretro_host_set_input(LibretroHost* host, const LibretroInputState* input
 // Plugs `device` (RETRO_DEVICE_JOYPAD, or a type the core listed in
 // input_info for that port) into `port`. Kept, and passed to the core with
 // retro_set_controller_port_device now if a game is loaded, else right after
-// the game loads. The core may send new input descriptors in reply. False
+// the game loads; one the core doesn't list for the port becomes the first it
+// lists (libretro_input_port_device), and port_devices says which it was.
+// The core may send new input descriptors in reply. False
 // for a port past LIBRETRO_MAX_PORTS.
 bool libretro_host_set_port_device(LibretroHost* host, unsigned port, unsigned device);
 

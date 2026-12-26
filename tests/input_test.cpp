@@ -99,6 +99,31 @@ static void test_store_descriptors()
     delete info;
 }
 
+// Which device a port gets when the core doesn't list the one asked for.
+static void test_port_device()
+{
+    LibretroInputInfo* info = new LibretroInputInfo{};
+    constexpr unsigned GAME_BOY = RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_JOYPAD, 0);
+    check(libretro_input_port_device(info, 0, RETRO_DEVICE_JOYPAD) == RETRO_DEVICE_JOYPAD, "port device: no list, the joypad");
+    check(text_is(libretro_input_port_name(info, 0, RETRO_DEVICE_JOYPAD), "RETROPAD"), "port name: no list, the RetroPad");
+    retro_controller_description own[] = { { "None", RETRO_DEVICE_NONE }, { "Nintendo Game Boy", GAME_BOY } };
+    retro_controller_description plain[] = { { "Six", GAME_BOY }, { "Joypad", RETRO_DEVICE_JOYPAD } };
+    retro_controller_info controllers[] = { { own, 2 }, { plain, 2 }, { nullptr, 0 } };
+    libretro_input_store_controllers(info, controllers);
+    check(libretro_input_port_device(info, 0, RETRO_DEVICE_JOYPAD) == GAME_BOY, "port device: the core's own, past its none");
+    check(libretro_input_port_device(info, 0, RETRO_DEVICE_NONE) == RETRO_DEVICE_NONE, "port device: none stays none");
+    check(libretro_input_port_device(info, 1, RETRO_DEVICE_JOYPAD) == RETRO_DEVICE_JOYPAD, "port device: a listed joypad stays");
+    check(libretro_input_port_device(info, 2, RETRO_DEVICE_MOUSE) == RETRO_DEVICE_MOUSE, "port device: a port not described");
+    check(text_is(libretro_input_port_name(info, 0, GAME_BOY), "Nintendo Game Boy"), "port name: the core's");
+    retro_input_descriptor described[] = {
+        { 2, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X, "Stick" },
+        { 0, 0, 0, 0, nullptr },
+    };
+    libretro_input_store_descriptors(info, described);
+    check(text_is(libretro_input_port_name(info, 2, RETRO_DEVICE_JOYPAD), "RETROPAD + ANALOG"), "port name: with sticks");
+    delete info;
+}
+
 // ---------------------------------------------------------------------------
 // 2. With the test core
 // ---------------------------------------------------------------------------
@@ -160,6 +185,7 @@ int main(int argc, char** argv)
 {
     test_store_controllers();
     test_store_descriptors();
+    test_port_device();
     if (argc >= 2)
     {
         test_with_core(argv[1]);

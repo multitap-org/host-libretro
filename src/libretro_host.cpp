@@ -38,15 +38,16 @@ static const char* safe_string(const char* text)
 }
 
 // retro_set_controller_port_device for one port, with the device the
-// frontend chose (libretro's default when it chose none: the joypad).
+// frontend chose (the joypad when it chose none), or the core's own when it
+// doesn't list that one (libretro_input_port_device).
 static void set_port_device(LibretroHost* host, unsigned port)
 {
-    unsigned device = host->port_devices[port];
+    unsigned device = libretro_input_port_device(&host->input_info, port, host->port_devices[port]);
+    host->port_devices[port] = device;
     libretro_host_enter(host);
     host->core.retro_set_controller_port_device(port, device);
     libretro_host_leave(host);
-    const char* name = libretro_input_controller_name(&host->input_info, port, device);
-    host_log(LogLevel::info, "Port %u: device %u (%s)", port, device, name != nullptr ? name : "not listed by the core");
+    host_log(LogLevel::info, "Port %u: device %u (%s)", port, device, libretro_input_port_name(&host->input_info, port, device));
 }
 
 // After the game loads: the ports the core described, and any other the

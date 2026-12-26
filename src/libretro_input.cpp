@@ -83,6 +83,43 @@ const char* libretro_input_controller_name(const LibretroInputInfo* info, unsign
     return nullptr;
 }
 
+unsigned libretro_input_port_device(const LibretroInputInfo* info, unsigned port, unsigned device)
+{
+    if (device == RETRO_DEVICE_NONE || port >= info->port_count ||
+        libretro_input_controller_name(info, port, device) != nullptr)
+    {
+        return device;
+    }
+    const LibretroPortControllers* controllers = &info->ports[port];
+    for (uint32_t t = 0; t < controllers->count; t++)
+    {
+        if (controllers->types[t].id != RETRO_DEVICE_NONE)
+        {
+            return controllers->types[t].id;
+        }
+    }
+    return device;
+}
+
+const char* libretro_input_port_name(const LibretroInputInfo* info, unsigned port, unsigned device)
+{
+    const char* name = libretro_input_controller_name(info, port, device);
+    if (name != nullptr)
+    {
+        return name;
+    }
+    for (uint32_t d = 0; d < info->descriptor_count; d++)
+    {
+        const LibretroInputDescriptor* descriptor = &info->descriptors[d];
+        if (descriptor->port == port && (descriptor->device & RETRO_DEVICE_MASK) == RETRO_DEVICE_ANALOG &&
+            descriptor->index != RETRO_DEVICE_INDEX_ANALOG_BUTTON)
+        {
+            return "RETROPAD + ANALOG";
+        }
+    }
+    return "RETROPAD";
+}
+
 // --- The frontend's input, as a core asks for it ---------------------------
 
 static int16_t joypad_state(const LibretroInputState* input, unsigned port, unsigned id)

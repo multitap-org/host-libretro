@@ -71,6 +71,16 @@ uint32_t libretro_input_store_descriptors(LibretroInputInfo* info, const retro_i
 // list it for that port.
 const char* libretro_input_controller_name(const LibretroInputInfo* info, unsigned port, unsigned device);
 
+// The device to plug into the port when `device` is asked for: that one if the
+// core lists it, lists nothing or it is "none"; else the first the core lists,
+// its own default. The core's list comes first and the plain joypad is for
+// cores without one (Andrés, 2026-12-26): SameBoy lists only its Game Boy.
+unsigned libretro_input_port_device(const LibretroInputInfo* info, unsigned port, unsigned device);
+
+// What to call the port's device: the core's name for it, else the RetroPad,
+// with its sticks when the core describes one on that port. Never nullptr.
+const char* libretro_input_port_name(const LibretroInputInfo* info, unsigned port, unsigned device);
+
 // --- What the frontend hands the host each frame (libretro_host_set_input) ---
 
 // RETRO_DEVICE_KEYBOARD key states are indexed by RETROK_* code.
