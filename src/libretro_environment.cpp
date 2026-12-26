@@ -249,7 +249,14 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
             }
             const char* directory = directory_or_null(host->system_directory);
             *static_cast<const char**>(data) = directory;
-            std::snprintf(note, note_size, "%s", directory != nullptr ? directory : "(none)");
+            if (directory == nullptr)
+            {
+                // Not "true with NULL": cores that don't check it read the
+                // NULL (melonDS DS crashed in retro_load_game, 2026-12-25).
+                std::snprintf(note, note_size, "(none)");
+                return EnvironmentResult::not_supported;
+            }
+            std::snprintf(note, note_size, "%s", directory);
             return EnvironmentResult::handled;
         }
 
@@ -261,7 +268,14 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
             }
             const char* directory = directory_or_null(host->save_directory);
             *static_cast<const char**>(data) = directory;
-            std::snprintf(note, note_size, "%s", directory != nullptr ? directory : "(none)");
+            if (directory == nullptr)
+            {
+                // Not "true with NULL": cores that don't check it read the
+                // NULL (melonDS DS crashed in retro_load_game, 2026-12-25).
+                std::snprintf(note, note_size, "(none)");
+                return EnvironmentResult::not_supported;
+            }
+            std::snprintf(note, note_size, "%s", directory);
             return EnvironmentResult::handled;
         }
 
