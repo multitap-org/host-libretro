@@ -151,10 +151,13 @@ bool libretro_host_load_core(LibretroHost* host, const char* core_path, const Li
         !libretro_host_copy_path(host->save_directory, sizeof(host->save_directory), config->save_directory, "Save directory") ||
         !libretro_host_copy_path(host->saves_directory, sizeof(host->saves_directory), config->saves_directory, "Saves directory") ||
         !libretro_host_copy_path(host->states_directory, sizeof(host->states_directory), config->states_directory, "States directory") ||
-        !libretro_host_copy_path(host->files_core_name, sizeof(host->files_core_name), config->files_core_name, "Files' core name"))
+        !libretro_host_copy_path(host->files_core_name, sizeof(host->files_core_name), config->files_core_name, "Files' core name") ||
+        !libretro_host_copy_path(host->saves_folder, sizeof(host->saves_folder),
+                                 config->saves_folder != nullptr ? config->saves_folder : "", "Saves folder"))
     {
         return false;
     }
+    host->saves_folder_set = config->saves_folder != nullptr;
 
     // Before set_environment: cores ask GET_CORE_OPTIONS_VERSION from inside it.
     host->core_options_version = config->core_options_version <= LIBRETRO_CORE_OPTIONS_VERSION_MAX

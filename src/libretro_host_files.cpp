@@ -33,33 +33,44 @@ bool libretro_core_short_name(const char* core_path, char* out, size_t out_size)
     return true;
 }
 
-// <directory>/<core>/<name><extension>, <core> being files_core_name when
-// given. False if `directory` is empty or the path doesn't fit.
-static bool core_file_path(const LibretroHost* host, const char* directory, const char* name, const char* extension,
-                           char* out, size_t out_size)
+// <directory>/<folder>/<name><extension>; `folder` nullptr = <core>, being
+// files_core_name when given; "" = none. False if `directory` is empty or
+// the path doesn't fit.
+static bool core_file_path(const LibretroHost* host, const char* directory, const char* folder, const char* name,
+                           const char* extension, char* out, size_t out_size)
 {
     char short_name[256] = {};
     if (directory[0] == '\0' || name[0] == '\0')
     {
         return false;
     }
-    const char* core_name = host->files_core_name;
-    if (core_name[0] == '\0')
+    if (folder == nullptr)
     {
-        if (!libretro_core_short_name(host->core_path, short_name, sizeof(short_name)))
+        folder = host->files_core_name;
+        if (folder[0] == '\0')
         {
-            return false;
+            if (!libretro_core_short_name(host->core_path, short_name, sizeof(short_name)))
+            {
+                return false;
+            }
+            folder = short_name;
         }
-        core_name = short_name;
     }
-    int written = std::snprintf(out, out_size, "%s/%s/%s%s", directory, core_name, name, extension);
+    int written = folder[0] != '\0' ? std::snprintf(out, out_size, "%s/%s/%s%s", directory, folder, name, extension)
+                                     : std::snprintf(out, out_size, "%s/%s%s", directory, name, extension);
     return written > 0 && static_cast<size_t>(written) < out_size;
 }
 
 // <directory>/<core>/<game><extension>, the game being host->game_name.
 bool libretro_host_game_file_path(const LibretroHost* host, const char* directory, const char* extension, char* out, size_t out_size)
 {
-    return core_file_path(host, directory, host->game_name, extension, out, out_size);
+    return core_file_path(host, directory, nullptr, host->game_name, extension, out, out_size);
+}
+
+// The folder SRAM / RTC go in: SCOPED SAVES' when given, else <core>.
+static const char* saves_folder(const LibretroHost* host)
+{
+    return host->saves_folder_set ? host->saves_folder : nullptr;
 }
 
 // host->game_name for a normal start: the content file's name without
@@ -150,11 +161,11 @@ void libretro_host_set_memory_files(LibretroHost* host)
 {
     host->memory_files.clear();
     char path[LIBRETRO_PATH_MAX] = {};
-    if (libretro_host_game_file_path(host, host->saves_directory, ".srm", path, sizeof(path)))
+    if (core_file_path(host, host->saves_directory, saves_folder(host), host->game_name, ".srm", path, sizeof(path)))
     {
         add_memory_file(host, RETRO_MEMORY_SAVE_RAM, "SRAM", path);
     }
-    if (libretro_host_game_file_path(host, host->saves_directory, ".rtc", path, sizeof(path)))
+    if (core_file_path(host, host->saves_directory, saves_folder(host), host->game_name, ".rtc", path, sizeof(path)))
     {
         add_memory_file(host, RETRO_MEMORY_RTC, "RTC", path);
     }
@@ -181,7 +192,7 @@ void libretro_host_set_special_memory_files(LibretroHost* host, const LibretroSu
             char path[LIBRETRO_PATH_MAX] = {};
             char label[LIBRETRO_MEMORY_LABEL_MAX] = {};
             std::snprintf(extension, sizeof(extension), ".%s", rom->memory[m].extension);
-            if (!core_file_path(host, host->saves_directory, stem, extension, path, sizeof(path)))
+            if (!core_file_path(host, host->saves_directory, saves_folder(host), stem, extension, path, sizeof(path)))
             {
                 continue;
             }
