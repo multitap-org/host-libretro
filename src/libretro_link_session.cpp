@@ -739,22 +739,62 @@ bool libretro_link_session_environment(LibretroLinkSession* session, uint32_t co
 
 // A follower's frame k waits for the leader's frame k to start
 // (first_frame is the leader frame it pairs with); at free pace, for the
-// leader's frame k - LIBRETRO_LINK_FREE_LEAD. False when it was told to
+// leader's frame k - LIBRETRO_LINK_FREE_LEAD and for its own clock (its
+// frame due), past that bound while the leader is inside a frame (its core
+// may be waiting there for this one's answer). False when it was told to
 // stop, or the bus was released.
 static bool wait_leader(LibretroLinkSession* session, uint32_t console, std::unique_lock<std::mutex>* guard)
 {
-    const LibretroLinkConsole* self = &session->consoles[console];
+    LibretroLinkConsole* self = &session->consoles[console];
+    bool clocked = false;
     for (;;)
     {
-        uint64_t lead = free_pace(session) ? LIBRETRO_LINK_FREE_LEAD : 0;
-        if (self->stop || session->released ||
-            (!self->join_asked && session->consoles[0].frames_started + lead > self->first_frame))
+        if (self->stop || session->released)
         {
             break;
         }
-        wait_for_change(session, guard);
+        bool free = free_pace(session);
+        uint64_t lead = free ? LIBRETRO_LINK_FREE_LEAD : 0;
+        clocked = free && self->frame_ns != 0;
+        bool within = session->consoles[0].frames_started + lead > self->first_frame;
+        // Without a clock (no game timing given) only a packet to answer
+        // takes it past the bound.
+        bool answer = free && session->consoles[0].in_frame &&
+                      (clocked || session->netpacket_inbox[console].used > 0);
+        if (self->join_asked || (!within && !answer))
+        {
+            wait_for_change(session, guard);
+            continue;
+        }
+        if (clocked && std::chrono::steady_clock::now() < self->due)
+        {
+            // Its own clock: a stop or a release wakes it early.
+            session->changed.wait_until(*guard, self->due);
+            continue;
+        }
+        break;
+    }
+    if (clocked && !self->stop && !session->released)
+    {
+        // The next frame one frame later; after a stall (a long frame, a
+        // wait) from now, so it doesn't rush to catch up.
+        std::chrono::nanoseconds frame(self->frame_ns);
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+        self->due = (self->due + frame < now - frame ? now : self->due + frame);
     }
     return !self->stop && !session->released;
+}
+
+void libretro_link_session_set_fps(LibretroLinkSession* session, uint32_t console, double fps)
+{
+    if (session == nullptr || console >= LIBRETRO_LINK_CONSOLES)
+    {
+        return;
+    }
+    std::lock_guard<std::mutex> guard(session->lock);
+    LibretroLinkConsole* self = &session->consoles[console];
+    self->frame_ns = fps > 1.0 && fps < 1000.0 ? static_cast<uint64_t>(1e9 / fps) : 0;
+    self->due = std::chrono::steady_clock::now();
 }
 
 bool libretro_link_session_wait_leader(LibretroLinkSession* session, uint32_t console)
@@ -793,6 +833,7 @@ bool libretro_link_session_frame_begin(LibretroLinkSession* session, uint32_t co
     // frame pairs with.
     session->direct[console].frame = console == 0 ? self->frames_started : self->first_frame;
     self->frames_started++;
+    self->in_frame = true;
     tell_change(session);
     return true;
 }
@@ -806,6 +847,7 @@ void libretro_link_session_frame_end(LibretroLinkSession* session, uint32_t cons
     session_lock(session);
     std::unique_lock<std::mutex> guard(session->lock, std::adopt_lock);
     LibretroLinkConsole* self = &session->consoles[console];
+    self->in_frame = false;
     if (self->interface_given)
     {
         link_bus_frame_end(session->bus, console);

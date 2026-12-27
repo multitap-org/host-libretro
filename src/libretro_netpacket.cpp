@@ -160,6 +160,9 @@ static void RETRO_CALLCONV netpacket_send(int flags, const void* buf, size_t len
             inbox->drop_told = true;
         }
     }
+    // A follower held at its frame edge runs on to answer (wait_leader).
+    session->serial.fetch_add(1, std::memory_order_release);
+    session->changed.notify_all();
 }
 
 // Hands every packet waiting for the host's console to its core, one at a

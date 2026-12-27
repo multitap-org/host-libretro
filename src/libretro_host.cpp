@@ -246,6 +246,8 @@ static void game_loaded(LibretroHost* host)
     host->core.retro_get_system_av_info(&host->av_info);
     libretro_host_leave(host);
     libretro_av_info_sanitize(&host->av_info);
+    // A follower at free pace keeps its own clock (libretro_link_session.h).
+    libretro_link_session_set_fps(host->link, host->link_console, host->av_info.timing.fps);
 
     libretro_host_load_memory_regions(host);
     apply_port_devices(host);

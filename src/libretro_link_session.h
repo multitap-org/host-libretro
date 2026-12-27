@@ -31,12 +31,17 @@
 //     stop a follower there.
 //   - free pace, instead, when the leader's core gives netpacket and not the
 //     bus nor the direct link (libretro_netpacket.h): the leader never waits
-//     for a follower, and a follower waits only when it would get more than
-//     LIBRETRO_LINK_FREE_LEAD frames ahead of the leader. Netpacket cores wait
-//     for each other in real time (melonDS DS up to 25 ms for a reply), as
-//     RetroArch's do across the network, which keeps no frames in step at all
-//     (Andrés, 2026-12-27: "ritmo libre"). Held that close to the leader, a
-//     follower still stops when the leader does (a menu over the game).
+//     for a follower, and a follower keeps its own clock: one frame each
+//     1/fps of its core (libretro_link_session_set_fps), as a console on its
+//     own does, no more than LIBRETRO_LINK_FREE_LEAD frames ahead of the
+//     leader, except while the leader is inside a frame. Netpacket cores wait
+//     for each other in real time (melonDS DS's host waits inside its frame
+//     for its clients' replies), as RetroArch's do across the network, which
+//     keeps no frames in step at all (Andrés, 2026-12-27: "ritmo libre"). A
+//     follower held at the bound while the leader waited inside its frame for
+//     its answer never gave it: two DS froze (Andrés's test, 2026-12-27). A
+//     leader stopped between frames (a menu over the game) stops its
+//     followers a few frames later.
 //
 // A follower runs one of two ways (LibretroLinkRun), chosen when it starts:
 //   - thread: the above, the consoles at once on several cores. Best while the
@@ -64,6 +69,7 @@
 // each console has its own thread.
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <mutex>
@@ -87,8 +93,8 @@ constexpr uint32_t LIBRETRO_LINK_CONSOLES = 8;
 constexpr uint32_t LIBRETRO_LINK_PORTS_MAX = 4;         // per console, the ones auto-cabled
 constexpr uint32_t LIBRETRO_LINK_PROTOCOL_MAX = 32;     // "gb-sio"
 // Free pace (see the top of this file): how many frames a follower may run
-// ahead of the leader's latest frame start.
-constexpr uint64_t LIBRETRO_LINK_FREE_LEAD = 1;
+// ahead of the leader's latest frame start, on its own clock.
+constexpr uint64_t LIBRETRO_LINK_FREE_LEAD = 8;
 
 // A port a console's core attached, as the session tracks it to cable it.
 struct LibretroLinkPortSeen
@@ -113,6 +119,11 @@ struct LibretroLinkConsole
     bool     stop = false;              // a follower: leave at its next frame start (stop_console)
     bool     netpacket_given = false;   // its core gave the netpacket interface (libretro_netpacket.h)
     bool     netpacket_in_game = false; // and its game runs (from its first frame to its unload)
+    // Free pace: a follower's own frame clock (set_fps; 0: none, it runs as
+    // the bound lets it), and when its next frame is due.
+    uint64_t frame_ns = 0;
+    std::chrono::steady_clock::time_point due{};
+    bool     in_frame = false;          // between its frame_begin and frame_end
     LibretroLinkPortSeen ports[LIBRETRO_LINK_PORTS_MAX] = {};
 };
 
@@ -254,6 +265,10 @@ struct LibretroLinkLeaderInfo
     char     protocol_id[LIBRETRO_LINK_PROTOCOL_MAX] = {};
 };
 LibretroLinkLeaderInfo libretro_link_session_leader_info(LibretroLinkSession* session);
+
+// A console's core runs at `fps` (its game's timing): at free pace a
+// follower runs a frame each 1/fps. The host calls it when a game loads.
+void libretro_link_session_set_fps(LibretroLinkSession* session, uint32_t console, double fps);
 
 // The leader's core said the game tried the cable with nobody on it
 // (RETRO_ENVIRONMENT_EXT_LINK_WANTED). Called from the environment callback;

@@ -8,9 +8,10 @@
 //     connect, the follower starts as its console number, and every packet
 //     arrives, in order, from the right client, and only where it was sent;
 //   - two followers hear each other's broadcasts;
-//   - the consoles run at free pace: a follower never gets ahead of the
-//     leader by more than LIBRETRO_LINK_FREE_LEAD frames, and the leader
-//     never waits for a slow follower;
+//   - the consoles run at free pace: a leader stopped between frames holds
+//     its follower, a leader waiting inside its frame for an answer gets it
+//     (the follower runs on its own clock), and the leader never waits for a
+//     slow follower;
 //   - a follower leaving stops its session; the leader hears it disconnect
 //     and stops once none is left;
 //   - a full inbox drops packets and keeps the rest; a host on no session, or
@@ -71,7 +72,6 @@ struct FakeNet
     uint32_t next_number[LIBRETRO_LINK_CONSOLES] = {};
     uint32_t wrong = 0;
     std::atomic<uint32_t> frames{0};   // read by the main thread while a follower runs
-    int64_t  most_ahead = -1000;     // a follower: its frame less the leader's started frames, at most
     std::atomic<bool> ready{false};  // a follower: it joined
 };
 
@@ -149,6 +149,14 @@ static bool fake_load(FakeNet* fake, uint32_t console)
     return libretro_netpacket_environment(&fake->host, &FAKE_CALLBACK);
 }
 
+// The leader's core waits inside its frame until it hears console 1 again,
+// as melonDS's host waits for its clients' replies; g_waits_timed_out counts
+// the waits that never ended.
+static std::atomic<bool> g_leader_waits{false};
+static std::atomic<uint32_t> g_waits_timed_out{0};
+// The followers' game timing (libretro_link_session_set_fps); 0: none.
+static double g_follower_fps = 0.0;
+
 // One retro_run: a broadcast, and a packet to the next console (the leader
 // to 1, a follower to 0), each numbered; then whatever waits, read at once.
 static void fake_run(FakeNet* fake)
@@ -164,6 +172,22 @@ static void fake_run(FakeNet* fake)
         fake->send(RETRO_NETPACKET_RELIABLE, &packet, sizeof(packet), static_cast<uint16_t>(to));
         fake->send(RETRO_NETPACKET_FLUSH_HINT, nullptr, 0, RETRO_NETPACKET_BROADCAST);
         fake->poll_receive();
+        if (fake->console == 0 && g_leader_waits.load())
+        {
+            uint32_t peer = g_fakes[1].console;
+            uint32_t had = fake->heard[peer];
+            auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while (fake->heard[peer] == had && fake->send != nullptr)
+            {
+                if (std::chrono::steady_clock::now() > deadline)
+                {
+                    g_waits_timed_out++;
+                    break;
+                }
+                std::this_thread::yield();
+                fake->poll_receive();
+            }
+        }
     }
     fake->frames++;
 }
@@ -174,13 +198,6 @@ static bool fake_frame(FakeNet* fake)
     if (!libretro_link_session_frame_begin(&g_session, fake->console))
     {
         return false;
-    }
-    if (fake->console != 0)
-    {
-        std::lock_guard<std::mutex> guard(g_session.lock);
-        int64_t ahead = static_cast<int64_t>(g_session.consoles[fake->console].first_frame) -
-                        static_cast<int64_t>(g_session.consoles[0].frames_started);
-        fake->most_ahead = ahead > fake->most_ahead ? ahead : fake->most_ahead;
     }
     libretro_netpacket_frame(&fake->host);
     libretro_host_enter(&fake->host);
@@ -215,6 +232,7 @@ static void follower_entry(void* user)
         fake->ready = true;
         return;
     }
+    libretro_link_session_set_fps(&g_session, fake->console, g_follower_fps);
     libretro_link_session_join(&g_session, fake->console);
     fake->ready = true;
     while (fake_frame(fake))
@@ -455,8 +473,12 @@ int main()
     if (start_followers(1, 0))
     {
         run_linked(1);
-        // Let the follower hear the leader's last frames.
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        // Let the follower hear the leader's last frames. A leader stopped
+        // between frames (a menu) holds it: it stops too.
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        uint32_t held_at = g_fakes[1].frames;
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        check(g_fakes[1].frames == held_at, "a leader stopped between frames holds the follower");
         finish_followers(1);
         FakeNet* one = &g_fakes[1];
         check(leader->starts == 1 && leader->client_id == 0, "the leader started once, as client 0");
@@ -465,8 +487,6 @@ int main()
         check(one->connected == 0, "a follower hears of no connections");
         check(one->stops == 1, "the follower's session stopped with its game");
         check_heard(1, "one follower");
-        check(one->most_ahead < static_cast<int64_t>(LIBRETRO_LINK_FREE_LEAD),
-              "the follower never ran ahead of the leader by more than the lead");
         fake_frame(leader);
         check((leader->disconnected & (1u << one->console)) != 0, "the leader heard the follower go");
         check(leader->stops == 1, "with none left, the leader's session stopped");
@@ -476,7 +496,6 @@ int main()
     for (uint32_t i = 0; i < 3; i++)
     {
         reset_heard(&g_fakes[i]);
-        g_fakes[i].most_ahead = -1000;
     }
     if (start_followers(2, 0))
     {
@@ -486,6 +505,23 @@ int main()
         check(g_fakes[1].console != g_fakes[2].console, "two followers get two consoles");
         check_heard(2, "two followers");
         check(leader->starts == 2, "the leader started again with the next followers");
+    }
+
+    // A leader whose core waits inside its frame for the follower's answer,
+    // as melonDS DS's host does: the follower, at the bound, runs on its own
+    // clock to give it (two DS froze before: Andrés's test, 2026-12-27).
+    reset_heard(&g_fakes[1]);
+    g_follower_fps = 120.0;
+    if (start_followers(1, 0))
+    {
+        g_follower_fps = 0.0;
+        g_leader_waits = true;
+        run_linked(1);
+        g_leader_waits = false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        finish_followers(1);
+        check(g_waits_timed_out.load() == 0, "a leader waiting inside its frame always heard the follower");
+        fake_frame(leader);
     }
 
     // A slow follower: the leader runs on without it.
