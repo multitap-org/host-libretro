@@ -647,6 +647,13 @@ bool libretro_host_linked(const LibretroHost* host)
 
 bool libretro_host_fast_forward_inhibited(const LibretroHost* host)
 {
+    // A netpacket core (melonDS DS) inhibits it as soon as its session
+    // starts, though the game may not use it yet: held only while the
+    // consoles talk (Andrés, 2026-12-27).
+    if (host->netpacket.given)
+    {
+        return host->fast_forward_inhibited && libretro_netpacket_talking(host);
+    }
     return host->fast_forward_inhibited;
 }
 

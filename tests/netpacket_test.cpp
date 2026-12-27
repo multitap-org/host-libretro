@@ -467,6 +467,10 @@ int main()
         fake_frame(leader);
     }
     check(leader->starts == 0, "alone, the leader has no session");
+    // Its core inhibits fast forward (melonDS DS does as its session starts):
+    // held only while the consoles talk.
+    leader->host.fast_forward_inhibited = true;
+    check(!libretro_host_fast_forward_inhibited(&leader->host), "alone, a netpacket core's inhibit doesn't hold");
     check(libretro_link_session_leader_info(&g_session).netpacket_given, "the leader's info says it gave netpacket");
 
     // One follower.
@@ -481,6 +485,7 @@ int main()
         check(g_fakes[1].frames == held_at, "a leader stopped between frames holds the follower");
         finish_followers(1);
         FakeNet* one = &g_fakes[1];
+        check(libretro_host_fast_forward_inhibited(&leader->host), "while the consoles talk, the inhibit holds");
         check(leader->starts == 1 && leader->client_id == 0, "the leader started once, as client 0");
         check(one->starts == 1 && one->client_id == one->console, "the follower started as its console number");
         check((leader->connected & (1u << one->console)) != 0, "the leader heard the follower connect");

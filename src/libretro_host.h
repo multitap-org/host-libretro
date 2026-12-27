@@ -386,7 +386,9 @@ unsigned libretro_host_run_ahead_applied(const LibretroHost* host);
 // jumps in time alone leaves its peer behind (the link desyncs).
 bool libretro_host_linked(const LibretroHost* host);
 // The core asked the frontend not to fast forward (SET_FASTFORWARDING_OVERRIDE's
-// inhibit_toggle; melonDS DS while its consoles talk by netpacket).
+// inhibit_toggle; melonDS DS while netpacket runs). For a netpacket core, only
+// while its console got a packet from a peer in the last
+// LIBRETRO_NETPACKET_TALKING: the session starts before the game uses it.
 bool libretro_host_fast_forward_inhibited(const LibretroHost* host);
 
 // One of the core's memory areas (RETRO_MEMORY_SYSTEM_RAM...), or false.

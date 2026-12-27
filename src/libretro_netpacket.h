@@ -38,6 +38,7 @@
 // The functions given to the core find their console through the host's
 // thread_local current instance (libretro_host_callbacks.cpp).
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -49,6 +50,10 @@ struct LibretroLinkSession;
 
 // libretro: "A single packet sent via this interface can contain up to 64 KB of data."
 constexpr size_t LIBRETRO_NETPACKET_MAX_BYTES = 65536;
+// How long after the last packet from a peer the consoles still count as
+// talking: a netpacket core's fast-forward inhibit holds only while they do
+// (libretro_host_fast_forward_inhibited).
+constexpr std::chrono::milliseconds LIBRETRO_NETPACKET_TALKING{3000};
 // One console's inbox: room for 16 of the longest packets; melonDS DS sends
 // frames of about 2 KB, a few dozen a frame.
 constexpr size_t LIBRETRO_NETPACKET_INBOX_BYTES = 16 * (LIBRETRO_NETPACKET_MAX_BYTES + 8);
@@ -75,7 +80,13 @@ struct LibretroNetpacketHost
     bool     started = false;    // start was called, stop not yet
     uint32_t peers = 0;          // the leader: the followers it was told connected, by bit
     bool     refused_told = false;   // the leader's core refused a follower (connected false): logged once
+    // When its core last got a packet from a peer (0: never): its consoles
+    // talk while that is recent (LIBRETRO_NETPACKET_TALKING).
+    std::chrono::steady_clock::time_point heard{};
 };
+
+// The host's core got a packet from a peer within LIBRETRO_NETPACKET_TALKING.
+bool libretro_netpacket_talking(const LibretroHost* host);
 
 // SET_NETPACKET_INTERFACE from the host's core: kept, and its inbox made.
 // False when the host is on no link session or is the hidden run-ahead copy:

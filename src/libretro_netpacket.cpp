@@ -183,8 +183,15 @@ static void deliver(LibretroHost* host)
                 return;
             }
         }
+        host->netpacket.heard = std::chrono::steady_clock::now();
         host->netpacket.callback.receive(inbox->taken.data(), len, from);
     }
+}
+
+bool libretro_netpacket_talking(const LibretroHost* host)
+{
+    return host->netpacket.heard != std::chrono::steady_clock::time_point{} &&
+           std::chrono::steady_clock::now() - host->netpacket.heard < LIBRETRO_NETPACKET_TALKING;
 }
 
 static void RETRO_CALLCONV netpacket_poll_receive()
