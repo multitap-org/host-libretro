@@ -33,6 +33,7 @@
 #include "libretro_core.h"
 #include "libretro_extensions.h"
 #include "libretro_input.h"
+#include "libretro_netpacket.h"
 #include "libretro_options.h"
 #include "libretro_host_peek.h"
 #include "libretro_subsystem.h"
@@ -121,6 +122,10 @@ struct LibretroHostConfig
     // it reads it (libretro_options_set_saved). Copied at load.
     const LibretroOptionValue* saved_options      = nullptr;
     uint32_t                   saved_option_count = 0;
+
+    // What GET_USERNAME answers: who plays this console. "" = not answered.
+    // Copied at load (cut to LIBRETRO_USERNAME_MAX - 1 bytes).
+    const char* username = "";
 };
 
 constexpr uint32_t LIBRETRO_CORE_OPTIONS_VERSION_MAX = 2;
@@ -168,6 +173,8 @@ struct LibretroSpecialContent
 
 struct LibretroLinkSession;   // libretro_link_session.h
 
+constexpr size_t LIBRETRO_USERNAME_MAX = 64;
+
 struct LibretroHost
 {
     LibretroCore core = {};
@@ -178,6 +185,9 @@ struct LibretroHost
     // across loads.
     LibretroLinkSession* link = nullptr;
     uint32_t             link_console = 0;
+    // Netpacket between the session's consoles (libretro_netpacket.h): what
+    // the core gave and what it was told.
+    LibretroNetpacketHost netpacket = {};
     // Why the last libretro_host_load_core failed (none after a load that
     // worked): libretro_core_error_key gives the key an app shows.
     LibretroCoreError load_error = LibretroCoreError::none;
@@ -267,6 +277,10 @@ struct LibretroHost
     bool               supports_no_game   = false;
     bool               shutdown_requested = false;
     bool               fast_forwarding    = false;   // what GET_FASTFORWARDING answers (libretro_host_set_fast_forward)
+    // SET_FASTFORWARDING_OVERRIDE's inhibit_toggle: the core asks the
+    // frontend not to fast forward (melonDS DS while netpacket runs).
+    bool               fast_forward_inhibited = false;
+    char               username[LIBRETRO_USERNAME_MAX] = {};   // GET_USERNAME (LibretroHostConfig::username)
     bool               peeking            = false;   // libretro_host_peek_core: environment calls logged at debug level only
     // The last status line the core sent (SET_MESSAGE_EXT, RETRO_MESSAGE_TYPE_STATUS):
     // cores resend it every frame (melonDS DS), so it is logged only when it changes.
@@ -322,6 +336,13 @@ bool libretro_host_load_game_special(LibretroHost* host, const char* ident, cons
 // Both are safe to call when nothing is loaded.
 void libretro_host_unload_game(LibretroHost* host);
 void libretro_host_unload_core(LibretroHost* host);
+// The same, but the core's library stays open, handed to *kept; the caller
+// closes it (dynamic_library_close) when it is safe. For a copy of a core
+// that leaves something of the whole process pointing into its code after
+// retro_deinit: melonDS's JIT chains the process's crash handler (SIGSEGV)
+// through every copy that ran, so a copy's code must stay until the copies
+// loaded before it are gone (piccolo: a link console's, until the game ends).
+void libretro_host_unload_core_keep_library(LibretroHost* host, DynamicLibrary* kept);
 
 // --- Running (libretro_host.cpp) --------------------------------------------
 
@@ -364,6 +385,9 @@ unsigned libretro_host_run_ahead_applied(const LibretroHost* host);
 // session has joined the lockstep). Then it loads no state and runs no run-ahead: a console that
 // jumps in time alone leaves its peer behind (the link desyncs).
 bool libretro_host_linked(const LibretroHost* host);
+// The core asked the frontend not to fast forward (SET_FASTFORWARDING_OVERRIDE's
+// inhibit_toggle; melonDS DS while its consoles talk by netpacket).
+bool libretro_host_fast_forward_inhibited(const LibretroHost* host);
 
 // One of the core's memory areas (RETRO_MEMORY_SYSTEM_RAM...), or false.
 bool libretro_host_memory(LibretroHost* host, unsigned id, const uint8_t** data, size_t* size);

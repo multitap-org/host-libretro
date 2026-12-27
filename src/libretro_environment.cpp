@@ -16,6 +16,7 @@
 #include "libretro.h"
 #include "libretro_host_internal.h"
 #include "libretro_link_session.h"
+#include "libretro_netpacket.h"
 
 // ---------------------------------------------------------------------------
 // Core log interface (RETRO_ENVIRONMENT_GET_LOG_INTERFACE)
@@ -459,6 +460,42 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
             return EnvironmentResult::handled;
         }
 
+        case RETRO_ENVIRONMENT_SET_FASTFORWARDING_OVERRIDE:
+        {
+            // NULL asks whether we answer. Only inhibit_toggle is kept: the
+            // frontend refuses fast forward while it is set
+            // (libretro_host_fast_forward_inhibited). A core that asks to be
+            // sped up itself isn't: melonDS DS only ever inhibits it.
+            if (data == nullptr)
+            {
+                std::snprintf(note, note_size, "asked");
+                return EnvironmentResult::handled;
+            }
+            const retro_fastforwarding_override* fast = static_cast<const retro_fastforwarding_override*>(data);
+            host->fast_forward_inhibited = fast->inhibit_toggle;
+            std::snprintf(note, note_size, "inhibit %s%s", fast->inhibit_toggle ? "on" : "off",
+                          fast->fastforward ? ", its own speed-up not done" : "");
+            return EnvironmentResult::handled;
+        }
+
+        case RETRO_ENVIRONMENT_GET_USERNAME:
+        {
+            // Who plays this console (LibretroHostConfig::username): melonDS
+            // DS names the console and makes its MAC address from it.
+            if (data == nullptr)
+            {
+                return null_data(note, note_size);
+            }
+            if (host->username[0] == '\0')
+            {
+                std::snprintf(note, note_size, "none given");
+                return EnvironmentResult::not_supported;
+            }
+            *static_cast<const char**>(data) = host->username;
+            std::snprintf(note, note_size, "%s", host->username);
+            return EnvironmentResult::handled;
+        }
+
         // --- Core options (libretro_options.h) ------------------------------
         //
         // Every format is accepted whatever version we report: the reported
@@ -744,6 +781,26 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
                 return EnvironmentResult::rejected;
             }
             std::snprintf(note, note_size, "console %u", host->link_console);
+            return EnvironmentResult::handled;
+        }
+
+        case RETRO_ENVIRONMENT_SET_NETPACKET_INTERFACE:
+        {
+            // Between the consoles of the host's link session
+            // (libretro_netpacket.h); no session, no netpacket.
+            if (host->link == nullptr)
+            {
+                std::snprintf(note, note_size, "no link session");
+                return EnvironmentResult::not_supported;
+            }
+            const retro_netpacket_callback* callback = static_cast<const retro_netpacket_callback*>(data);
+            if (!libretro_netpacket_environment(host, callback))
+            {
+                std::snprintf(note, note_size, "refused (no start or receive, no bus, or a hidden copy)");
+                return EnvironmentResult::rejected;
+            }
+            std::snprintf(note, note_size, "console %u, protocol %s", host->link_console,
+                          callback->protocol_version != nullptr ? callback->protocol_version : "the core's version");
             return EnvironmentResult::handled;
         }
 

@@ -406,6 +406,14 @@ static void cable_matching(LibretroLinkSession* session, uint32_t console)
 
 static void join_asked(LibretroLinkSession* session);
 
+// Free pace (libretro_link_session.h): the leader's core gives netpacket, and
+// neither the bus nor the direct link, which need the frames in step.
+static bool free_pace(const LibretroLinkSession* session)
+{
+    const LibretroLinkConsole* leader = &session->consoles[0];
+    return leader->netpacket_given && !leader->interface_given && !session->direct_wanted;
+}
+
 // A joined follower hasn't finished the leader's frame `frame` yet.
 static bool follower_behind(const LibretroLinkSession* session, uint64_t frame)
 {
@@ -730,14 +738,20 @@ bool libretro_link_session_environment(LibretroLinkSession* session, uint32_t co
 }
 
 // A follower's frame k waits for the leader's frame k to start
-// (first_frame is the leader frame it pairs with). False when it was told to
+// (first_frame is the leader frame it pairs with); at free pace, for the
+// leader's frame k - LIBRETRO_LINK_FREE_LEAD. False when it was told to
 // stop, or the bus was released.
 static bool wait_leader(LibretroLinkSession* session, uint32_t console, std::unique_lock<std::mutex>* guard)
 {
     const LibretroLinkConsole* self = &session->consoles[console];
-    while (!self->stop && !session->released &&
-           (self->join_asked || session->consoles[0].frames_started <= self->first_frame))
+    for (;;)
     {
+        uint64_t lead = free_pace(session) ? LIBRETRO_LINK_FREE_LEAD : 0;
+        if (self->stop || session->released ||
+            (!self->join_asked && session->consoles[0].frames_started + lead > self->first_frame))
+        {
+            break;
+        }
         wait_for_change(session, guard);
     }
     return !self->stop && !session->released;
@@ -814,9 +828,9 @@ void libretro_link_session_frame_end(LibretroLinkSession* session, uint32_t cons
     }
     // The leader's frame f ends once every follower has finished its frame f
     // too (first_frame moved past f), so all stand at an edge when the step
-    // ends.
+    // ends. At free pace it never waits.
     uint64_t frame = self->frames_started - 1;
-    while (!session->released && follower_behind(session, frame))
+    while (!session->released && !free_pace(session) && follower_behind(session, frame))
     {
         wait_for_change(session, &guard);
     }
@@ -837,6 +851,7 @@ LibretroLinkLeaderInfo libretro_link_session_leader_info(LibretroLinkSession* se
     std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
     const LibretroLinkConsole* leader = &session->consoles[0];
     info.interface_given = leader->interface_given;
+    info.netpacket_given = leader->netpacket_given;
     info.max_consoles = leader->max_consoles;
     for (uint32_t i = 0; i < LIBRETRO_LINK_PORTS_MAX; i++)
     {

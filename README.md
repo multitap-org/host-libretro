@@ -5,7 +5,8 @@ API (environment, video, audio, input, options, subsystems, save RAM, savestates
 static library, with no SDL and no GUI. Also here:
 
 - the link session (`src/libretro_link_session`): several hosts in one process
-  whose cores are joined by a link cable (experimental)
+  whose cores are joined by a link cable (experimental), and netpacket between
+  them (`src/libretro_netpacket`) for cores that give it instead (melonDS DS)
 - `src/link/`: the link bus and the link interface's header, third-party code
   from RetroArch pull request #20167, MIT (its own license notes are in the files)
 - `host_libretro_linked` (`src/libretro_linked_core`): a core linked into the

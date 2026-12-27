@@ -167,6 +167,9 @@ bool libretro_host_load_core(LibretroHost* host, const char* core_path, const Li
     host->native_pixel_formats = config->native_pixel_formats;
     host->target_sample_rate = config->target_sample_rate;
     host->fast_forwarding = false;
+    host->fast_forward_inhibited = false;
+    std::snprintf(host->username, sizeof(host->username), "%s", config->username != nullptr ? config->username : "");
+    host->netpacket = LibretroNetpacketHost{};
     host->core_run_ahead_max = 0;   // a core offers its run-ahead again at init
     host->serialization_quirks = 0;
     host->hidden = false;
@@ -466,6 +469,8 @@ void libretro_host_unload_game(LibretroHost* host)
         libretro_host_save_memory(host);
 
         libretro_host_enter(host);
+        // Its netpacket session ends with its game, while the core still runs it.
+        libretro_netpacket_game_gone(host);
         host->core.retro_unload_game();
         // Its link ports leave the bus (the interface says the frontend
         // detaches what is still attached when retro_unload_game returns).
@@ -502,7 +507,8 @@ void libretro_host_unload_game(LibretroHost* host)
 // Unloading the core
 // ---------------------------------------------------------------------------
 
-void libretro_host_unload_core(LibretroHost* host)
+// Both unloads: the core's library closed, or (kept not nullptr) handed over open.
+static void unload_core(LibretroHost* host, DynamicLibrary* kept)
 {
     libretro_host_unload_game(host);
 
@@ -518,6 +524,11 @@ void libretro_host_unload_core(LibretroHost* host)
     {
         host_log(host->peeking ? LogLevel::debug : LogLevel::info, "Unloading core %s", host->core_path);
         release_library(&host->core.library);
+        if (kept != nullptr)
+        {
+            *kept = host->core.library;
+            host->core.library = DynamicLibrary{};   // libretro_core_unload closes nothing
+        }
         libretro_core_unload(&host->core);
     }
 
@@ -533,10 +544,22 @@ void libretro_host_unload_core(LibretroHost* host)
     if (link != nullptr)
     {
         libretro_link_session_core_gone(link, link_console);   // the next core asks for the interface again, or not
+        libretro_netpacket_core_gone(link, link_console);
     }
     *host = LibretroHost{};
     host->link = link;
     host->link_console = link_console;
+}
+
+void libretro_host_unload_core(LibretroHost* host)
+{
+    unload_core(host, nullptr);
+}
+
+void libretro_host_unload_core_keep_library(LibretroHost* host, DynamicLibrary* kept)
+{
+    *kept = DynamicLibrary{};
+    unload_core(host, kept);
 }
 
 // ---------------------------------------------------------------------------
@@ -620,6 +643,11 @@ bool libretro_host_linked(const LibretroHost* host)
     return host->link != nullptr && libretro_link_session_has_follower(host->link);
 }
 
+bool libretro_host_fast_forward_inhibited(const LibretroHost* host)
+{
+    return host->fast_forward_inhibited;
+}
+
 unsigned libretro_host_run_ahead_applied(const LibretroHost* host)
 {
     if (libretro_host_linked(host))
@@ -645,6 +673,8 @@ bool libretro_host_run_frame(LibretroHost* host)
     {
         return false;
     }
+    // Netpacket's start, stop and waiting packets come between frames.
+    libretro_netpacket_frame(host);
     libretro_host_enter(host);
     host->core.retro_run();
     libretro_host_leave(host);

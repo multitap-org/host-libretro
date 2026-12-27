@@ -29,6 +29,14 @@
 //     the step ends (link_bus_step_end) with every console at a frame edge. So
 //     between two leader frames all stand at an edge, and the frontend can
 //     stop a follower there.
+//   - free pace, instead, when the leader's core gives netpacket and not the
+//     bus nor the direct link (libretro_netpacket.h): the leader never waits
+//     for a follower, and a follower waits only when it would get more than
+//     LIBRETRO_LINK_FREE_LEAD frames ahead of the leader. Netpacket cores wait
+//     for each other in real time (melonDS DS up to 25 ms for a reply), as
+//     RetroArch's do across the network, which keeps no frames in step at all
+//     (Andrés, 2026-12-27: "ritmo libre"). Held that close to the leader, a
+//     follower still stops when the leader does (a menu over the game).
 //
 // A follower runs one of two ways (LibretroLinkRun), chosen when it starts:
 //   - thread: the above, the consoles at once on several cores. Best while the
@@ -66,6 +74,7 @@
 #include <libretro_link.h>
 
 #include "libretro_extensions.h"
+#include "libretro_netpacket.h"
 
 struct link_bus;
 
@@ -77,6 +86,9 @@ struct link_bus;
 constexpr uint32_t LIBRETRO_LINK_CONSOLES = 8;
 constexpr uint32_t LIBRETRO_LINK_PORTS_MAX = 4;         // per console, the ones auto-cabled
 constexpr uint32_t LIBRETRO_LINK_PROTOCOL_MAX = 32;     // "gb-sio"
+// Free pace (see the top of this file): how many frames a follower may run
+// ahead of the leader's latest frame start.
+constexpr uint64_t LIBRETRO_LINK_FREE_LEAD = 1;
 
 // A port a console's core attached, as the session tracks it to cable it.
 struct LibretroLinkPortSeen
@@ -99,6 +111,8 @@ struct LibretroLinkConsole
     uint64_t frames_started = 0;        // frames begun since the session was made
     uint64_t first_frame = 0;           // a follower: the leader frame it runs first
     bool     stop = false;              // a follower: leave at its next frame start (stop_console)
+    bool     netpacket_given = false;   // its core gave the netpacket interface (libretro_netpacket.h)
+    bool     netpacket_in_game = false; // and its game runs (from its first frame to its unload)
     LibretroLinkPortSeen ports[LIBRETRO_LINK_PORTS_MAX] = {};
 };
 
@@ -189,6 +203,9 @@ struct LibretroLinkSession
     LibretroLinkDirect direct[LIBRETRO_LINK_CONSOLES] = {};
     bool direct_wanted = false;
 
+    // Netpacket (libretro_netpacket.h): each console's inbox, under `lock`.
+    LibretroNetpacketInbox netpacket_inbox[LIBRETRO_LINK_CONSOLES];
+
     // EXT_LINK_WANTED from the leader's core: the game tried the cable with
     // nobody on it (libretro_link_session_wanted).
     std::atomic<uint64_t> wanted{0};
@@ -226,12 +243,13 @@ bool libretro_link_session_direct(LibretroLinkSession* session, uint32_t console
 LibretroLinkRun libretro_link_session_follower_run(const LibretroLinkSession* session);
 
 // What the frontend needs to offer more consoles: whether the leader's core
-// asked for the interface, the most consoles its cable joins (0: it gave no
-// port list) and its first port's protocol ("gb-sio", "gba-sio"; "" for none
-// seen yet). Any thread.
+// asked for the interface or gave netpacket, the most consoles its cable
+// joins (0: it gave no port list) and its first port's protocol ("gb-sio",
+// "gba-sio"; "" for none seen yet). Any thread.
 struct LibretroLinkLeaderInfo
 {
     bool     interface_given = false;
+    bool     netpacket_given = false;
     uint32_t max_consoles = 0;
     char     protocol_id[LIBRETRO_LINK_PROTOCOL_MAX] = {};
 };

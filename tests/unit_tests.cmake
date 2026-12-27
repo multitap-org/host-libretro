@@ -126,3 +126,15 @@ set_tests_properties(host_libretro_link_session PROPERTIES
     PASS_REGULAR_EXPRESSION "link session: all checks passed"
     FAIL_REGULAR_EXPRESSION "FAIL"
     TIMEOUT 60)
+
+# Netpacket between a link session's consoles (fake cores in the test): start,
+# stop, connected / disconnected, every packet where it was sent, free pace.
+add_executable(host_libretro_netpacket_test tests/netpacket_test.cpp)
+target_link_libraries(host_libretro_netpacket_test PRIVATE host_test host_libretro)
+target_include_directories(host_libretro_netpacket_test PRIVATE src)
+multitap_set_project_flags(host_libretro_netpacket_test)
+add_test(NAME host_libretro_netpacket COMMAND host_libretro_netpacket_test)
+set_tests_properties(host_libretro_netpacket PROPERTIES
+    PASS_REGULAR_EXPRESSION "netpacket: all checks passed"
+    FAIL_REGULAR_EXPRESSION "FAIL"
+    TIMEOUT 60)

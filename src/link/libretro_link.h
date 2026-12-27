@@ -5,7 +5,9 @@
  * 9157a3c26410d23c87aae0ad7b29f6a9607f35a0). Still a draft upstream: until it
  * is merged into libretro.h, this file holds the part of the header that
  * pull request adds, so it can sit next to the libretro.h a project already
- * has. Include libretro.h first.
+ * has. Include libretro.h first. One change from it (2026-12-27): the
+ * paragraph on the netpacket interface under GET_LINK_INTERFACE says a
+ * frontend may join consoles of one process by netpacket.
  *
  * The license of libretro.h applies to this file:
  *
@@ -253,9 +255,10 @@ extern "C" {
  *   \c retro_link_peers_t).
  *
  * This interface is independent of the netpacket interface
- * (#RETRO_ENVIRONMENT_SET_NETPACKET_INTERFACE), and a core may offer both. The
- * frontend starts no netpacket session for consoles it runs in one process on
- * a bus.
+ * (#RETRO_ENVIRONMENT_SET_NETPACKET_INTERFACE), and a core may offer both. A
+ * frontend that runs several consoles in one process may join them by
+ * netpacket when their core gives netpacket and does not ask for this
+ * interface; it never joins the same consoles both ways.
  *
  * @param[in,out] data <tt>struct retro_link_interface *</tt>. Prepared by the
  * core and completed by the frontend as described above.
