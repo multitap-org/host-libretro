@@ -264,6 +264,45 @@ static void finish_followers(uint32_t count)
     }
 }
 
+// The leader's frames while `count` followers run: on until each follower
+// has run LINKED_FRAMES of its own and the leader LINKED_FRAMES more once
+// every follower ran its first (or a deadline). At free pace the leader never
+// waits, and a follower far behind it runs alone until it catches up: on a
+// loaded machine (CI, one CPU) a fixed number of the leader's frames can all
+// pass before a follower is on the net, or a follower's whole run fall
+// between two of the leader's frames.
+static void run_linked(uint32_t count)
+{
+    uint32_t before[LIBRETRO_LINK_CONSOLES] = {};
+    for (uint32_t i = 1; i <= count; i++)
+    {
+        before[i] = g_fakes[i].frames.load();
+    }
+    uint32_t leader_with_all = 0;   // the leader's frames since every follower ran one
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        bool all_ran = true;
+        bool enough = true;
+        for (uint32_t i = 1; i <= count; i++)
+        {
+            uint32_t ran = g_fakes[i].frames.load() - before[i];
+            all_ran = all_ran && ran > 0;
+            enough = enough && ran >= LINKED_FRAMES;
+        }
+        if (enough && leader_with_all >= LINKED_FRAMES)
+        {
+            break;
+        }
+        fake_frame(&g_fakes[0]);
+        if (all_ran)
+        {
+            leader_with_all++;
+        }
+        std::this_thread::yield();
+    }
+}
+
 // Each console in [0, count] heard every other one, nothing wrong.
 static void check_heard(uint32_t count, const char* what)
 {
@@ -415,10 +454,7 @@ int main()
     // One follower.
     if (start_followers(1, 0))
     {
-        for (uint32_t i = 0; i < LINKED_FRAMES; i++)
-        {
-            fake_frame(leader);
-        }
+        run_linked(1);
         // Let the follower hear the leader's last frames.
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
         finish_followers(1);
@@ -444,10 +480,7 @@ int main()
     }
     if (start_followers(2, 0))
     {
-        for (uint32_t i = 0; i < LINKED_FRAMES; i++)
-        {
-            fake_frame(leader);
-        }
+        run_linked(2);
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
         finish_followers(2);
         check(g_fakes[1].console != g_fakes[2].console, "two followers get two consoles");
