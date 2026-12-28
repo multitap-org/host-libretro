@@ -216,6 +216,8 @@ struct LibretroLinkSession
 
     // Netpacket (libretro_netpacket.h): each console's inbox, under `lock`.
     LibretroNetpacketInbox netpacket_inbox[LIBRETRO_LINK_CONSOLES];
+    // And the network's remote consoles, under `lock` too.
+    LibretroNetpacketNet netpacket_net;
 
     // EXT_LINK_WANTED from the leader's core: the game tried the cable with
     // nobody on it (libretro_link_session_wanted).

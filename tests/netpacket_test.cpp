@@ -455,6 +455,326 @@ static void check_refused()
     libretro_link_session_destroy(&session);
 }
 
+// ---------------------------------------------------------------------------
+// Remote consoles (libretro_netpacket_net_set): one console, its game, and
+// the network played by this test.
+// ---------------------------------------------------------------------------
+
+// The network's longest packet in these checks.
+constexpr size_t NET_MAX_BYTES = 1024;
+constexpr uint32_t NET_SENT_MAX = 64;
+
+// What the app's send got.
+struct NetSent
+{
+    uint16_t to = 0;
+    int flags = 0;
+    size_t len = 0;
+};
+
+static NetSent g_net_sent[NET_SENT_MAX];
+static std::atomic<uint32_t> g_net_sent_count{0};
+static uint32_t g_net_user = 0;   // its address is the send's user
+static std::atomic<uint32_t> g_net_wrong_user{0};
+
+// What the game's core heard from the network: how many, and from whom.
+static std::atomic<uint32_t> g_net_heard{0};
+static uint32_t g_net_heard_from[NET_SENT_MAX] = {};
+
+static void net_send_record(void* user, uint16_t to, int flags, const void* buf, size_t len)
+{
+    (void)buf;
+    if (user != &g_net_user)
+    {
+        g_net_wrong_user++;
+    }
+    uint32_t at = g_net_sent_count.load();
+    if (at < NET_SENT_MAX)
+    {
+        g_net_sent[at] = NetSent{to, flags, len};
+    }
+    g_net_sent_count++;
+}
+
+static void RETRO_CALLCONV net_receive_record(const void* buf, size_t len, uint16_t client_id)
+{
+    (void)buf;
+    (void)len;
+    uint32_t at = g_net_heard.load();
+    if (at < NET_SENT_MAX)
+    {
+        g_net_heard_from[at] = client_id;
+    }
+    g_net_heard++;
+}
+
+static const retro_netpacket_callback NET_CALLBACK = {
+    fake_start, net_receive_record, fake_stop, nullptr, fake_connected, fake_disconnected, "fake net",
+};
+
+static void net_reset_records()
+{
+    g_net_sent_count = 0;
+    g_net_heard = 0;
+    g_net_wrong_user = 0;
+}
+
+// The game of a session of its own, console 0, given netpacket.
+static bool net_game_load(LibretroLinkSession* session, FakeNet* game)
+{
+    game->host.link = session;
+    game->host.link_console = 0;
+    game->console = 0;
+    t_fake = game;
+    return libretro_netpacket_environment(&game->host, &NET_CALLBACK);
+}
+
+// The send its last start gave the game, kept past its stop: a core may
+// still call it.
+static retro_netpacket_send_t g_net_kept_send = nullptr;
+
+// One of the game's sends, as its core makes it inside retro_run.
+static void net_game_send(FakeNet* game, int flags, size_t len, uint16_t to)
+{
+    static uint8_t bytes[NET_MAX_BYTES + 1];
+    if (game->send != nullptr)
+    {
+        g_net_kept_send = game->send;
+    }
+    if (g_net_kept_send == nullptr)
+    {
+        return;
+    }
+    libretro_host_enter(&game->host);
+    g_net_kept_send(flags, bytes, len, to);
+    libretro_host_leave(&game->host);
+}
+
+static void net_game_gone(LibretroLinkSession* session, FakeNet* game)
+{
+    libretro_host_enter(&game->host);
+    libretro_netpacket_game_gone(&game->host);
+    libretro_host_leave(&game->host);
+    libretro_netpacket_core_gone(session, 0);
+    t_fake = nullptr;
+}
+
+// This piccolo hosts: its game is client 0, guests come and go.
+static void check_net_server()
+{
+    static LibretroLinkSession session;
+    static FakeNet game;
+    net_reset_records();
+    check(libretro_link_session_create(&session), "server: the session is made");
+    check(net_game_load(&session, &game), "server: the game gets netpacket");
+    check(!libretro_netpacket_net_set(&session, LibretroNetpacketRole::server, 1, NET_MAX_BYTES, net_send_record,
+                                      &g_net_user),
+          "server: only client 0 can host");
+    check(libretro_netpacket_net_set(&session, LibretroNetpacketRole::server, 0, NET_MAX_BYTES, net_send_record,
+                                     &g_net_user),
+          "server: the network is set");
+    libretro_netpacket_frame(&game.host);
+    check(game.starts == 0, "server: with no guest on, no session");
+    check(!libretro_host_linked(&game.host), "server: with no guest on, not linked");
+
+    libretro_netpacket_net_peer(&session, 2, true);
+    uint8_t packet[16] = {};
+    libretro_netpacket_net_receive(&session, 2, packet, sizeof(packet));
+    libretro_netpacket_net_receive(&session, 3, packet, sizeof(packet));   // not on: dropped
+    libretro_netpacket_frame(&game.host);
+    check(game.starts == 1 && game.client_id == 0, "server: a guest on, the game starts as client 0");
+    check(game.connected == (1u << 2), "server: the core hears client 2 connect");
+    check(g_net_heard == 1 && g_net_heard_from[0] == 2, "server: a packet from the network comes from its sender");
+    check(libretro_netpacket_talking(&game.host), "server: a remote packet counts as talking");
+    check(libretro_host_linked(&game.host), "server: a guest on, the game is linked (no states)");
+
+    net_game_send(&game, RETRO_NETPACKET_RELIABLE, 16, 2);
+    net_game_send(&game, RETRO_NETPACKET_UNRELIABLE | RETRO_NETPACKET_UNSEQUENCED, 8, RETRO_NETPACKET_BROADCAST);
+    net_game_send(&game, RETRO_NETPACKET_RELIABLE, 16, 5);                  // no such client: nothing
+    net_game_send(&game, RETRO_NETPACKET_RELIABLE, NET_MAX_BYTES + 1, 2);   // too long for the network
+    check(g_net_sent_count == 2, "server: sends to a guest and broadcasts go to the network, nothing else");
+    check(g_net_sent[0].to == 2 && g_net_sent[0].flags == RETRO_NETPACKET_RELIABLE && g_net_sent[0].len == 16,
+          "server: a send to client 2 keeps its client, flags and length");
+    check(g_net_sent[1].to == RETRO_NETPACKET_BROADCAST &&
+              g_net_sent[1].flags == (RETRO_NETPACKET_UNRELIABLE | RETRO_NETPACKET_UNSEQUENCED),
+          "server: a broadcast goes once, with its flags");
+    check(g_net_wrong_user == 0, "server: the send gets the app's user");
+
+    libretro_netpacket_net_peer(&session, 2, false);
+    libretro_netpacket_frame(&game.host);
+    check(game.disconnected == (1u << 2), "server: the core hears client 2 go");
+    check(game.stops == 1, "server: the last guest gone, the session stops");
+    libretro_netpacket_net_clear(&session);
+    net_game_send(&game, RETRO_NETPACKET_RELIABLE, 16, 2);
+    check(g_net_sent_count == 2, "server: off the network, nothing more is sent");
+    net_game_gone(&session, &game);
+    libretro_link_session_destroy(&session);
+}
+
+// This piccolo is a guest in seat 2: everything goes through the host.
+static void check_net_client()
+{
+    static LibretroLinkSession session;
+    static FakeNet game;
+    net_reset_records();
+    check(libretro_link_session_create(&session), "client: the session is made");
+    check(net_game_load(&session, &game), "client: the game gets netpacket");
+    check(!libretro_netpacket_net_set(&session, LibretroNetpacketRole::client, 0, NET_MAX_BYTES, net_send_record,
+                                      &g_net_user),
+          "client: a guest can't be client 0");
+    check(libretro_netpacket_net_set(&session, LibretroNetpacketRole::client, 2, NET_MAX_BYTES, net_send_record,
+                                     &g_net_user),
+          "client: the network is set");
+    libretro_netpacket_frame(&game.host);
+    check(game.starts == 0, "client: with the host not on, no session");
+
+    libretro_netpacket_net_peer(&session, 0, true);
+    libretro_netpacket_frame(&game.host);
+    check(game.starts == 1 && game.client_id == 2, "client: the host on, the game starts as client 2");
+    check(game.connected == 0, "client: a guest hears of no connections");
+
+    net_game_send(&game, RETRO_NETPACKET_RELIABLE, 16, 0);
+    net_game_send(&game, RETRO_NETPACKET_UNRELIABLE, 16, 1);
+    net_game_send(&game, RETRO_NETPACKET_RELIABLE, 8, RETRO_NETPACKET_BROADCAST);
+    net_game_send(&game, RETRO_NETPACKET_RELIABLE, 8, 2);   // itself: nothing
+    check(g_net_sent_count == 3, "client: every send not to itself goes to the network");
+    check(g_net_sent[0].to == 0 && g_net_sent[1].to == 1 && g_net_sent[1].flags == RETRO_NETPACKET_UNRELIABLE &&
+              g_net_sent[2].to == RETRO_NETPACKET_BROADCAST,
+          "client: sends to the host, another guest and everyone keep their client and flags");
+
+    uint8_t packet[16] = {};
+    libretro_netpacket_net_receive(&session, 0, packet, sizeof(packet));
+    libretro_netpacket_net_receive(&session, 1, packet, sizeof(packet));   // relayed by the host
+    libretro_netpacket_net_receive(&session, 2, packet, sizeof(packet));   // itself: dropped
+    libretro_netpacket_frame(&game.host);
+    check(g_net_heard == 2 && g_net_heard_from[0] == 0 && g_net_heard_from[1] == 1,
+          "client: packets from the host and relayed ones come from their senders");
+
+    libretro_netpacket_net_peer(&session, 0, false);
+    libretro_netpacket_frame(&game.host);
+    check(game.stops == 1, "client: the host gone, the session stops");
+    check(!libretro_host_linked(&game.host), "client: the host gone, the game runs alone");
+    net_game_send(&game, RETRO_NETPACKET_RELIABLE, 16, 0);   // the core kept its send: nothing goes
+    check(g_net_sent_count == 3, "client: with the host gone, nothing is sent");
+    libretro_netpacket_net_peer(&session, 0, true);
+    libretro_netpacket_frame(&game.host);
+    check(game.starts == 2 && game.client_id == 2, "client: the host back, the session starts again");
+    libretro_netpacket_net_clear(&session);
+    libretro_netpacket_frame(&game.host);
+    check(game.stops == 2, "client: off the network, the session stops");
+    net_game_gone(&session, &game);
+    libretro_link_session_destroy(&session);
+}
+
+// The game on a thread of its own while this one is the network.
+static LibretroLinkSession g_net_session;
+static FakeNet g_net_game;
+static std::atomic<bool> g_net_quit{false};
+static std::atomic<bool> g_net_wait_inside{false};   // its next frame waits inside for a packet
+static std::atomic<uint32_t> g_net_heard_goal{0};      // until it has heard this many
+static std::atomic<uint32_t> g_net_waits_done{0};
+static std::atomic<uint32_t> g_net_waits_timed_out{0};
+static std::atomic<uint32_t> g_net_frames{0};
+static std::atomic<bool> g_net_started{false};
+
+static void net_game_thread(FakeNet* game)
+{
+    t_fake = game;
+    while (!g_net_quit.load())
+    {
+        libretro_link_session_frame_begin(&g_net_session, 0);
+        libretro_netpacket_frame(&game->host);
+        libretro_host_enter(&game->host);
+        if (game->send != nullptr)
+        {
+            g_net_started = true;
+            uint8_t bytes[8] = {};
+            game->send(RETRO_NETPACKET_RELIABLE, bytes, sizeof(bytes), RETRO_NETPACKET_BROADCAST);
+            if (g_net_wait_inside.load())
+            {
+                // As melonDS DS's host waits for its clients' replies.
+                std::chrono::steady_clock::time_point deadline =
+                    std::chrono::steady_clock::now() + std::chrono::seconds(2);
+                while (g_net_heard.load() < g_net_heard_goal.load())
+                {
+                    if (std::chrono::steady_clock::now() > deadline)
+                    {
+                        g_net_waits_timed_out++;
+                        break;
+                    }
+                    std::this_thread::yield();
+                    game->poll_receive();
+                }
+                g_net_wait_inside = false;
+                g_net_waits_done++;
+            }
+        }
+        libretro_host_leave(&game->host);
+        libretro_link_session_frame_end(&g_net_session, 0);
+        g_net_frames++;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    net_game_gone(&g_net_session, game);
+}
+
+static bool net_wait_for(std::atomic<bool>* flag, bool value)
+{
+    std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (flag->load() != value)
+    {
+        if (std::chrono::steady_clock::now() > deadline)
+        {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
+}
+
+// The network's thread wakes a game waiting inside its frame, and clears the
+// network while the game sends.
+static void check_net_threads()
+{
+    net_reset_records();
+    g_net_quit = false;
+    g_net_started = false;
+    check(libretro_link_session_create(&g_net_session), "threads: the session is made");
+    check(net_game_load(&g_net_session, &g_net_game), "threads: the game gets netpacket");
+    t_fake = nullptr;
+    check(libretro_netpacket_net_set(&g_net_session, LibretroNetpacketRole::server, 0, NET_MAX_BYTES,
+                                     net_send_record, &g_net_user),
+          "threads: the network is set");
+    std::thread game(net_game_thread, &g_net_game);
+    libretro_netpacket_net_peer(&g_net_session, 1, true);
+    check(net_wait_for(&g_net_started, true), "threads: the game's session starts");
+
+    uint8_t packet[16] = {};
+    for (uint32_t i = 0; i < 20; i++)
+    {
+        g_net_heard_goal = g_net_heard.load() + 1;
+        g_net_wait_inside = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));   // it is waiting now, or soon
+        libretro_netpacket_net_receive(&g_net_session, 1, packet, sizeof(packet));
+        check(net_wait_for(&g_net_wait_inside, false), "threads: the game's wait ends");
+    }
+    check(g_net_waits_timed_out == 0 && g_net_waits_done == 20,
+          "threads: a game waiting inside its frame hears the network");
+
+    // Cleared while it sends every frame: nothing is sent after, the game
+    // runs on alone.
+    libretro_netpacket_net_clear(&g_net_session);
+    uint32_t sent = g_net_sent_count.load();
+    uint32_t frames = g_net_frames.load();
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    check(g_net_sent_count == sent, "threads: once cleared, the network gets nothing");
+    check(g_net_frames > frames, "threads: the game runs on without the network");
+    check(sent > 20 && g_net_wrong_user == 0, "threads: the game sent while the network was set");
+    g_net_quit = true;
+    game.join();
+    check(g_net_game.stops == 1, "threads: the game's session stopped with the network");
+    libretro_link_session_destroy(&g_net_session);
+}
+
 int main()
 {
     host_log_set_min_level(LogLevel::warning);
@@ -552,5 +872,8 @@ int main()
 
     check_full_inbox();
     check_refused();
+    check_net_server();
+    check_net_client();
+    check_net_threads();
     return test_result("netpacket");
 }

@@ -30,6 +30,26 @@
 //     game runs. A packet that doesn't fit is dropped, logged once until the
 //     inbox empties: an inbox that full is a console that stopped reading.
 //
+// Remote consoles (netplay's LINK mode): with libretro_netpacket_net_set the
+// session's netpacket also reaches consoles on other piccolos, through the
+// app's network. The network's host relays (a star): its game is client 0,
+// and each guest's game the client of its seat (1, 2...). While the net is
+// set, only console 0 (this piccolo's game) is on the net: local followers
+// would take the ids of the network's seats.
+//   - Server (this piccolo hosts): its game starts as client 0 once a remote
+//     console is on (libretro_netpacket_net_peer), and hears each one come
+//     (connected) and go (disconnected), as it does local followers. A send
+//     to a remote client, or a broadcast, goes to the app's send.
+//   - Client (a guest in seat S): its game starts as client S once the host
+//     (client 0) is on. Every send not to itself goes to the app's send: the
+//     host relays it. The host going off stops its session (stop); the game
+//     runs on alone, as with its cable pulled out.
+//   - Packets from the network (libretro_netpacket_net_receive) go into
+//     console 0's inbox with their sender's id, read on the game's thread as
+//     any other.
+// Nothing in the session waits for the network: a remote console is never
+// waited for (free pace), and the app's send must not block.
+//
 // Consoles on netpacket and not on the bus run at their own pace
 // (libretro_link_session.h, "free pace"): netpacket cores wait for each
 // other in real time, as RetroArch's do across the network.
@@ -58,6 +78,10 @@ constexpr std::chrono::milliseconds LIBRETRO_NETPACKET_TALKING{3000};
 // frames of about 2 KB, a few dozen a frame.
 constexpr size_t LIBRETRO_NETPACKET_INBOX_BYTES = 16 * (LIBRETRO_NETPACKET_MAX_BYTES + 8);
 
+// Client ids the net can name, by bit of a uint32_t (RetroArch's netplay has
+// 32 players at most).
+constexpr uint32_t LIBRETRO_NETPACKET_CLIENTS = 32;
+
 // What one console has waiting.
 struct LibretroNetpacketInbox
 {
@@ -78,12 +102,69 @@ struct LibretroNetpacketHost
     retro_netpacket_callback callback = {};
     bool     given = false;      // its core gave the interface
     bool     started = false;    // start was called, stop not yet
-    uint32_t peers = 0;          // the leader: the followers it was told connected, by bit
+    uint16_t client_id = 0;      // the id start gave it
+    uint32_t peers = 0;          // the host side: the clients it was told connected, by bit
     bool     refused_told = false;   // the leader's core refused a follower (connected false): logged once
     // When its core last got a packet from a peer (0: never): its consoles
     // talk while that is recent (LIBRETRO_NETPACKET_TALKING).
     std::chrono::steady_clock::time_point heard{};
 };
+
+// Which side of the network this piccolo is on (see the top of this file).
+enum class LibretroNetpacketRole
+{
+    none,     // no network: the session's own consoles only
+    server,   // it hosts: its game is client 0 and relays
+    client,   // a guest: its game is the client of its seat
+};
+
+// The app's send: a packet from this piccolo's game to client `to` (or
+// RETRO_NETPACKET_BROADCAST), with the core's flags (RETRO_NETPACKET_RELIABLE
+// and the others). Called on the game's thread, inside its retro_run, with
+// the session's lock held: it must only copy the packet (into an outbox the
+// network thread sends) and never block nor call into the session. The app
+// never calls the session while holding a lock its send takes.
+typedef void (*LibretroNetpacketNetSend)(void* user, uint16_t to, int flags, const void* buf, size_t len);
+
+// The network, as the app set it (under the session's lock).
+struct LibretroNetpacketNet
+{
+    LibretroNetpacketRole role = LibretroNetpacketRole::none;
+    uint16_t self = 0;            // its game's client id: 0 on the server, its seat on a client
+    size_t   max_bytes = 0;       // the longest packet the network carries
+    LibretroNetpacketNetSend send = nullptr;
+    void*    user = nullptr;
+    uint32_t remote = 0;          // the remote clients on, by bit (a client: the host, and any the app names)
+    bool     too_big_told = false;   // a packet too long for the network: logged once a net_set
+};
+
+// The network is set: `role` and its game's client id (0 on the server, the
+// seat on a client), the longest packet it carries (longer sends are dropped,
+// logged once; at most LIBRETRO_NETPACKET_MAX_BYTES counts) and the app's
+// send. No remote client is on yet. False (logged) for a bad role or id, or
+// no send. Any thread; the game's session changes at its next frame (start,
+// stop).
+bool libretro_netpacket_net_set(LibretroLinkSession* session, LibretroNetpacketRole role, uint16_t self,
+                                size_t max_bytes, LibretroNetpacketNetSend send, void* user);
+// The network is gone: every remote client is off and send is never called
+// again once this returns (so the app may free `user`). What came from the
+// network and wasn't read yet is dropped. Any thread but the game's own
+// inside its send.
+void libretro_netpacket_net_clear(LibretroLinkSession* session);
+// Remote client `id` is on the net or left it (on the server, a guest seated
+// or gone; on a client, the host, or another guest the app names). A client
+// whose host (0) goes off has nobody left: every remote is off. From the
+// network thread; never waits for the game.
+void libretro_netpacket_net_peer(LibretroLinkSession* session, uint16_t id, bool on);
+// A packet from remote client `from` for this piccolo's game, into console
+// 0's inbox (dropped when no session could take it: no net, the game not on
+// it, a sender not on, too long, or a full inbox, logged once). Wakes a
+// console waiting on the session. From the network thread; never waits for
+// the game.
+void libretro_netpacket_net_receive(LibretroLinkSession* session, uint16_t from, const void* data, size_t size);
+// A remote client is on: the game is linked over the network (no states,
+// no run-ahead: libretro_host_linked). Any thread.
+bool libretro_netpacket_net_linked(LibretroLinkSession* session);
 
 // The host's core got a packet from a peer within LIBRETRO_NETPACKET_TALKING.
 bool libretro_netpacket_talking(const LibretroHost* host);

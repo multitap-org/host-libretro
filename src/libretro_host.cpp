@@ -642,7 +642,8 @@ void libretro_host_set_run_ahead(LibretroHost* host, unsigned frames)
 
 bool libretro_host_linked(const LibretroHost* host)
 {
-    return host->link != nullptr && libretro_link_session_has_follower(host->link);
+    return host->link != nullptr &&
+           (libretro_link_session_has_follower(host->link) || libretro_netpacket_net_linked(host->link));
 }
 
 bool libretro_host_fast_forward_inhibited(const LibretroHost* host)
