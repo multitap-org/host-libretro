@@ -275,6 +275,10 @@ bool libretro_host_save_memory(LibretroHost* host)
     {
         return false;
     }
+    if (host->saves_off)
+    {
+        return true;   // the game isn't ours: nothing to write
+    }
     bool ok = true;
     for (size_t i = 0; i < host->memory_files.size(); i++)
     {

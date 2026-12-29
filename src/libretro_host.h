@@ -297,6 +297,11 @@ struct LibretroHost
     LibretroHostEventListener event_listener = nullptr;  // libretro_host_set_event_listener
     void*                     event_userdata = nullptr;
     bool                    hidden = false;             // libretro_host_set_hidden: no video, no audio
+    // The game that runs is another device's (rollback netplay's guest loaded
+    // the host's state): libretro_host_save_memory writes nothing over this
+    // device's own saves. Set by the frontend; off again when the game is unloaded.
+    bool                    saves_off = false;
+    bool                    rolls_back = false;         // a LibretroRollback plays it: no run-ahead of its own
     retro_savestate_context savestate_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
     unsigned           run_ahead_frames   = 0;   // what the frontend wants (libretro_host_set_run_ahead)
 
