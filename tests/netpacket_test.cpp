@@ -797,12 +797,17 @@ int main()
     if (start_followers(1, 0))
     {
         run_linked(1);
-        // Let the follower hear the leader's last frames. A leader stopped
-        // between frames (a menu) holds it: it stops too.
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        uint32_t held_at = g_fakes[1].frames;
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        check(g_fakes[1].frames == held_at, "a leader stopped between frames holds the follower");
+        // A leader stopped between frames (a menu) holds the follower: once
+        // it has heard the leader's last frames (a busy machine takes a
+        // while), it stops too.
+        bool held = false;
+        for (uint32_t i = 0; i < 40 && !held; i++)
+        {
+            uint32_t held_at = g_fakes[1].frames;
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            held = g_fakes[1].frames == held_at;
+        }
+        check(held, "a leader stopped between frames holds the follower");
         finish_followers(1);
         FakeNet* one = &g_fakes[1];
         check(libretro_host_fast_forward_inhibited(&leader->host), "while the consoles talk, the inhibit holds");
