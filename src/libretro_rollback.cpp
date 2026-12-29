@@ -151,6 +151,7 @@ bool libretro_rollback_create(LibretroRollback* rollback, LibretroHost* host, co
     rollback->stats = RollbackStats{};
     libretro_rollback_restart(rollback);
     libretro_host_set_savestate_context(host, RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY);
+    host->rolls_back = true;
     host_log(LogLevel::info, "Rollback: %u players, depth %u, state %zu bytes%s", config->players, config->depth, size,
              config->replay_video ? ", replays drawn" : "");
     return true;
@@ -162,6 +163,7 @@ void libretro_rollback_destroy(LibretroRollback* rollback)
     {
         libretro_host_set_hidden(rollback->host, false);
         libretro_host_set_savestate_context(rollback->host, RETRO_SAVESTATE_CONTEXT_NORMAL);
+        rollback->host->rolls_back = false;
     }
     for (uint32_t i = 0; i <= ROLLBACK_MAX_DEPTH; i++)
     {

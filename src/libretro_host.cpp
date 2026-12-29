@@ -482,6 +482,7 @@ void libretro_host_unload_game(LibretroHost* host)
         }
         libretro_host_leave(host);
         host->game_loaded = false;
+        host->saves_off = false;
         host_log(LogLevel::info, "Content unloaded");
     }
     // A request belongs to the game: the next one starts without a keyboard.
@@ -660,7 +661,7 @@ bool libretro_host_fast_forward_inhibited(const LibretroHost* host)
 
 unsigned libretro_host_run_ahead_applied(const LibretroHost* host)
 {
-    if (libretro_host_linked(host))
+    if (libretro_host_linked(host) || host->rolls_back)
     {
         return 0;
     }
