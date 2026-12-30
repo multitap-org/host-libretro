@@ -56,12 +56,41 @@ target_link_libraries(host_libretro PUBLIC host_libretro_link_bus Threads::Threa
 
 multitap_set_project_flags(host_libretro)
 
-# A core linked into the program instead of loaded from a file
-# (src/libretro_linked_core.h): the browser build. The frontend links this
-# library and the core's static archive (which defines the retro_* functions).
-add_library(host_libretro_linked STATIC src/libretro_linked_core.cpp)
-target_link_libraries(host_libretro_linked PUBLIC host_libretro)
-multitap_set_project_flags(host_libretro_linked)
+# host_libretro_add_linked(<target> <consoles>): the library behind
+# src/libretro_linked_core.h, for a core linked into the program instead of
+# loaded from a file (the browser build). The frontend links it and the core:
+# its static archive (which defines the retro_* functions) and, for each more
+# console of the link cable (<consoles> counts the game's too, 4 at most), a
+# copy made with tools/linked_core_copy.py and the prefix console2_, console3_...
+set(HOST_LIBRETRO_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}" CACHE INTERNAL "host-libretro's folder")
+function(host_libretro_add_linked target consoles)
+    if(NOT consoles MATCHES "^[1-4]$")
+        message(FATAL_ERROR "host_libretro_add_linked: 1 to 4 consoles, not '${consoles}'")
+    endif()
+    set(generated "${CMAKE_CURRENT_BINARY_DIR}/generated/${target}")
+    set(TABLE_DECLARATIONS "")
+    set(TABLE_ENTRIES "")
+    set(sources "")
+    foreach(CONSOLE RANGE 1 ${consoles})
+        set(PREFIX "")
+        if(CONSOLE GREATER 1)
+            set(PREFIX "console${CONSOLE}_")
+        endif()
+        configure_file("${HOST_LIBRETRO_SOURCE_DIR}/src/libretro_linked_core_symbols.cpp.in"
+                       "${generated}/libretro_linked_core_symbols_${CONSOLE}.cpp" @ONLY)
+        list(APPEND sources "${generated}/libretro_linked_core_symbols_${CONSOLE}.cpp")
+        string(APPEND TABLE_DECLARATIONS
+               "extern const LinkedSymbol LINKED_CORE_SYMBOLS_${CONSOLE}[LINKED_CORE_SYMBOL_COUNT];\n")
+        string(APPEND TABLE_ENTRIES "    LINKED_CORE_SYMBOLS_${CONSOLE},\n")
+    endforeach()
+    set(CONSOLES ${consoles})
+    configure_file("${HOST_LIBRETRO_SOURCE_DIR}/src/libretro_linked_core_tables.cpp.in"
+                   "${generated}/libretro_linked_core_tables.cpp" @ONLY)
+    add_library(${target} STATIC "${HOST_LIBRETRO_SOURCE_DIR}/src/libretro_linked_core.cpp"
+                ${sources} "${generated}/libretro_linked_core_tables.cpp")
+    target_link_libraries(${target} PUBLIC host_libretro)
+    multitap_set_project_flags(${target})
+endfunction()
 
 # Development tool: load a core (+ content), log environment calls, print info, unload.
 add_executable(libretro_core_info tools/core_info.cpp)

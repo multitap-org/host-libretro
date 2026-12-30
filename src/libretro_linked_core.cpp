@@ -1,48 +1,52 @@
-// The table of retro_* functions of a core linked into the program (the browser build),
-// and registering it so that opening the core's file name finds it.
+// Registering the core linked into the program (the browser build), and its
+// copies for the link cable's consoles, so that opening their file names finds them.
 
 #include "libretro_linked_core.h"
 
-#include <libretro.h>
+#include <cstdio>
 
 #include "dynamic_library.h"
+#include "host_log.h"
+#include "libretro_linked_core_tables.h"
 
-// libretro.h declares every retro_* function (extern "C"); the core's archive
-// defines them. Each one as a GenericFunction, the same cast a loader's
-// symbol lookup returns.
-static const LinkedSymbol LINKED_CORE_SYMBOLS[] = {
-    { "retro_set_environment",            reinterpret_cast<GenericFunction>(&retro_set_environment) },
-    { "retro_set_video_refresh",          reinterpret_cast<GenericFunction>(&retro_set_video_refresh) },
-    { "retro_set_audio_sample",           reinterpret_cast<GenericFunction>(&retro_set_audio_sample) },
-    { "retro_set_audio_sample_batch",     reinterpret_cast<GenericFunction>(&retro_set_audio_sample_batch) },
-    { "retro_set_input_poll",             reinterpret_cast<GenericFunction>(&retro_set_input_poll) },
-    { "retro_set_input_state",            reinterpret_cast<GenericFunction>(&retro_set_input_state) },
-    { "retro_init",                       reinterpret_cast<GenericFunction>(&retro_init) },
-    { "retro_deinit",                     reinterpret_cast<GenericFunction>(&retro_deinit) },
-    { "retro_api_version",                reinterpret_cast<GenericFunction>(&retro_api_version) },
-    { "retro_get_system_info",            reinterpret_cast<GenericFunction>(&retro_get_system_info) },
-    { "retro_get_system_av_info",         reinterpret_cast<GenericFunction>(&retro_get_system_av_info) },
-    { "retro_set_controller_port_device", reinterpret_cast<GenericFunction>(&retro_set_controller_port_device) },
-    { "retro_reset",                      reinterpret_cast<GenericFunction>(&retro_reset) },
-    { "retro_run",                        reinterpret_cast<GenericFunction>(&retro_run) },
-    { "retro_serialize_size",             reinterpret_cast<GenericFunction>(&retro_serialize_size) },
-    { "retro_serialize",                  reinterpret_cast<GenericFunction>(&retro_serialize) },
-    { "retro_unserialize",                reinterpret_cast<GenericFunction>(&retro_unserialize) },
-    { "retro_cheat_reset",                reinterpret_cast<GenericFunction>(&retro_cheat_reset) },
-    { "retro_cheat_set",                  reinterpret_cast<GenericFunction>(&retro_cheat_set) },
-    { "retro_load_game",                  reinterpret_cast<GenericFunction>(&retro_load_game) },
-    { "retro_load_game_special",          reinterpret_cast<GenericFunction>(&retro_load_game_special) },
-    { "retro_unload_game",                reinterpret_cast<GenericFunction>(&retro_unload_game) },
-    { "retro_get_region",                 reinterpret_cast<GenericFunction>(&retro_get_region) },
-    { "retro_get_memory_data",            reinterpret_cast<GenericFunction>(&retro_get_memory_data) },
-    { "retro_get_memory_size",            reinterpret_cast<GenericFunction>(&retro_get_memory_size) },
-};
+constexpr size_t LINKED_FILE_NAME_MAX = 256;
+
+// The copies' file names: dynamic_library keeps the pointers for as long as
+// the program runs, so they live here.
+static char     g_files[LIBRETRO_LINKED_CONSOLES_MAX][LINKED_FILE_NAME_MAX] = {};
+static uint32_t g_registered = 0;
 
 void libretro_linked_core_register(const char* file_name)
 {
-    LinkedLibrary library = {};
-    library.file_name = file_name;
-    library.symbols = LINKED_CORE_SYMBOLS;
-    library.symbol_count = static_cast<int32_t>(sizeof(LINKED_CORE_SYMBOLS) / sizeof(LINKED_CORE_SYMBOLS[0]));
-    dynamic_library_set_linked(&library, 1);
+    LinkedLibrary libraries[LIBRETRO_LINKED_CONSOLES_MAX] = {};
+    g_registered = 0;
+    for (uint32_t i = 0; i < LINKED_CORE_CONSOLES && i < LIBRETRO_LINKED_CONSOLES_MAX; i++)
+    {
+        int length = i == 0 ? std::snprintf(g_files[i], LINKED_FILE_NAME_MAX, "%s", file_name)
+                            : std::snprintf(g_files[i], LINKED_FILE_NAME_MAX, "console%u_%s", i + 1, file_name);
+        if (length < 0 || static_cast<size_t>(length) >= LINKED_FILE_NAME_MAX)
+        {
+            host_log(LogLevel::error, "Linked core: the file name is too long: %s", file_name);
+            break;
+        }
+        libraries[i].file_name = g_files[i];
+        libraries[i].symbols = LINKED_CORE_TABLES[i];
+        libraries[i].symbol_count = LINKED_CORE_SYMBOL_COUNT;
+        g_registered++;
+    }
+    dynamic_library_set_linked(libraries, static_cast<int32_t>(g_registered));
+}
+
+uint32_t libretro_linked_core_consoles()
+{
+    return g_registered;
+}
+
+const char* libretro_linked_core_file(uint32_t console)
+{
+    if (console == 0 || console > g_registered)
+    {
+        return nullptr;
+    }
+    return g_files[console - 1];
 }

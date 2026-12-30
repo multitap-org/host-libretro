@@ -82,8 +82,24 @@ if(NOT WIN32)
 endif()
 
 # The test core linked into the program: loaded, peeked and run by file name.
-add_executable(host_libretro_linked_core_test tests/linked_core_test.cpp tests/test_core.cpp)
-target_link_libraries(host_libretro_linked_core_test PRIVATE host_test host_libretro_linked)
+# Twice, as for two consoles: the second time with console2_ before its
+# functions' names (here by the compiler; in the browser build,
+# tools/linked_core_copy.py does it to the object). Its variables are static
+# already, so each copy has its own.
+host_libretro_add_linked(host_libretro_linked_two 2)
+add_library(test_core_console2 OBJECT tests/test_core.cpp)
+target_link_libraries(test_core_console2 PRIVATE libretro_api)
+target_include_directories(test_core_console2 PRIVATE src)
+foreach(name set_environment set_video_refresh set_audio_sample set_audio_sample_batch set_input_poll set_input_state
+             init deinit api_version get_system_info get_system_av_info set_controller_port_device reset run
+             serialize_size serialize unserialize cheat_reset cheat_set load_game load_game_special unload_game
+             get_region get_memory_data get_memory_size)
+    target_compile_definitions(test_core_console2 PRIVATE retro_${name}=console2_retro_${name})
+endforeach()
+multitap_set_project_flags(test_core_console2)
+add_executable(host_libretro_linked_core_test tests/linked_core_test.cpp tests/test_core.cpp
+               $<TARGET_OBJECTS:test_core_console2>)
+target_link_libraries(host_libretro_linked_core_test PRIVATE host_test host_libretro_linked_two)
 target_include_directories(host_libretro_linked_core_test PRIVATE src)
 multitap_set_project_flags(host_libretro_linked_core_test)
 add_test(NAME host_libretro_linked_core COMMAND host_libretro_linked_core_test)

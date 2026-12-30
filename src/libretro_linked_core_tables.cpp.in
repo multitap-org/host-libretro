@@ -1,0 +1,9 @@
+// The linked core's copies, in the consoles' order. Written by CMake from
+// src/libretro_linked_core_tables.cpp.in: do not edit.
+
+#include "libretro_linked_core_tables.h"
+
+@TABLE_DECLARATIONS@
+extern const uint32_t LINKED_CORE_CONSOLES = @CONSOLES@;
+extern const LinkedSymbol* const LINKED_CORE_TABLES[] = {
+@TABLE_ENTRIES@};

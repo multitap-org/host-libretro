@@ -1,0 +1,65 @@
+// The retro_* functions of console @CONSOLE@'s copy of the linked core. Written by
+// CMake from src/libretro_linked_core_symbols.cpp.in: do not edit.
+
+#include "libretro_linked_core_tables.h"
+
+#include <libretro.h>
+
+// The copy's archive or object defines them (libretro_linked_core.h).
+extern "C"
+{
+void @PREFIX@retro_set_environment(retro_environment_t callback);
+void @PREFIX@retro_set_video_refresh(retro_video_refresh_t callback);
+void @PREFIX@retro_set_audio_sample(retro_audio_sample_t callback);
+void @PREFIX@retro_set_audio_sample_batch(retro_audio_sample_batch_t callback);
+void @PREFIX@retro_set_input_poll(retro_input_poll_t callback);
+void @PREFIX@retro_set_input_state(retro_input_state_t callback);
+void @PREFIX@retro_init(void);
+void @PREFIX@retro_deinit(void);
+unsigned @PREFIX@retro_api_version(void);
+void @PREFIX@retro_get_system_info(struct retro_system_info* info);
+void @PREFIX@retro_get_system_av_info(struct retro_system_av_info* info);
+void @PREFIX@retro_set_controller_port_device(unsigned port, unsigned device);
+void @PREFIX@retro_reset(void);
+void @PREFIX@retro_run(void);
+size_t @PREFIX@retro_serialize_size(void);
+bool @PREFIX@retro_serialize(void* data, size_t size);
+bool @PREFIX@retro_unserialize(const void* data, size_t size);
+void @PREFIX@retro_cheat_reset(void);
+void @PREFIX@retro_cheat_set(unsigned index, bool enabled, const char* code);
+bool @PREFIX@retro_load_game(const struct retro_game_info* game);
+bool @PREFIX@retro_load_game_special(unsigned game_type, const struct retro_game_info* info, size_t num_info);
+void @PREFIX@retro_unload_game(void);
+unsigned @PREFIX@retro_get_region(void);
+void* @PREFIX@retro_get_memory_data(unsigned id);
+size_t @PREFIX@retro_get_memory_size(unsigned id);
+}
+
+// Each one as a GenericFunction, the same cast a loader's symbol lookup returns.
+extern const LinkedSymbol LINKED_CORE_SYMBOLS_@CONSOLE@[LINKED_CORE_SYMBOL_COUNT] = {
+    { "retro_set_environment",            reinterpret_cast<GenericFunction>(&@PREFIX@retro_set_environment) },
+    { "retro_set_video_refresh",          reinterpret_cast<GenericFunction>(&@PREFIX@retro_set_video_refresh) },
+    { "retro_set_audio_sample",           reinterpret_cast<GenericFunction>(&@PREFIX@retro_set_audio_sample) },
+    { "retro_set_audio_sample_batch",     reinterpret_cast<GenericFunction>(&@PREFIX@retro_set_audio_sample_batch) },
+    { "retro_set_input_poll",             reinterpret_cast<GenericFunction>(&@PREFIX@retro_set_input_poll) },
+    { "retro_set_input_state",            reinterpret_cast<GenericFunction>(&@PREFIX@retro_set_input_state) },
+    { "retro_init",                       reinterpret_cast<GenericFunction>(&@PREFIX@retro_init) },
+    { "retro_deinit",                     reinterpret_cast<GenericFunction>(&@PREFIX@retro_deinit) },
+    { "retro_api_version",                reinterpret_cast<GenericFunction>(&@PREFIX@retro_api_version) },
+    { "retro_get_system_info",            reinterpret_cast<GenericFunction>(&@PREFIX@retro_get_system_info) },
+    { "retro_get_system_av_info",         reinterpret_cast<GenericFunction>(&@PREFIX@retro_get_system_av_info) },
+    { "retro_set_controller_port_device", reinterpret_cast<GenericFunction>(&@PREFIX@retro_set_controller_port_device) },
+    { "retro_reset",                      reinterpret_cast<GenericFunction>(&@PREFIX@retro_reset) },
+    { "retro_run",                        reinterpret_cast<GenericFunction>(&@PREFIX@retro_run) },
+    { "retro_serialize_size",             reinterpret_cast<GenericFunction>(&@PREFIX@retro_serialize_size) },
+    { "retro_serialize",                  reinterpret_cast<GenericFunction>(&@PREFIX@retro_serialize) },
+    { "retro_unserialize",                reinterpret_cast<GenericFunction>(&@PREFIX@retro_unserialize) },
+    { "retro_cheat_reset",                reinterpret_cast<GenericFunction>(&@PREFIX@retro_cheat_reset) },
+    { "retro_cheat_set",                  reinterpret_cast<GenericFunction>(&@PREFIX@retro_cheat_set) },
+    { "retro_load_game",                  reinterpret_cast<GenericFunction>(&@PREFIX@retro_load_game) },
+    { "retro_load_game_special",          reinterpret_cast<GenericFunction>(&@PREFIX@retro_load_game_special) },
+    { "retro_unload_game",                reinterpret_cast<GenericFunction>(&@PREFIX@retro_unload_game) },
+    { "retro_get_region",                 reinterpret_cast<GenericFunction>(&@PREFIX@retro_get_region) },
+    { "retro_get_memory_data",            reinterpret_cast<GenericFunction>(&@PREFIX@retro_get_memory_data) },
+    { "retro_get_memory_size",            reinterpret_cast<GenericFunction>(&@PREFIX@retro_get_memory_size) },
+};
