@@ -22,6 +22,7 @@ add_library(host_libretro STATIC
     src/libretro_options.cpp
     src/libretro_input.cpp
     src/libretro_subsystem.cpp
+    src/libretro_host_calendar.cpp
     src/libretro_link_pair.cpp
     src/libretro_link_session.cpp
     src/libretro_netpacket.cpp

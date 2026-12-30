@@ -16,11 +16,14 @@
 // state with --state.
 //
 // Usage: libretro_link_measure <core> <content> [content of player 2]
-//          [--frames N] [--solo N] [--state] [--where N] [--set KEY=VALUE]...
+//          [--frames N] [--solo N] [--reset N] [--state] [--where N] [--set KEY=VALUE]...
 //   --where N: the bytes of the state that differ after N frames played twice.
 //   --solo N: frames each console runs before the cable goes in.
+//   --reset N: player 2 presses RESET at frame N.
 // The pads are made up (the same every time): START is held by one player,
-// then by the other, which is what tests/roms/*_link_mix need.
+// then by the other, which is what tests/roms/*_link_mix need. The second pair's
+// clock is 58 days and nine time zones away, as another device's may be. The
+// hash at the end is for comparing with another processor's.
 // Exit code 0 = all of it exact, 1 = something wasn't, 2 = it couldn't run.
 
 #include <chrono>
@@ -46,6 +49,8 @@ constexpr uint32_t OPTIONS_MAX = 16;
 constexpr uint32_t RAM_SHOWN = 12;
 constexpr uint32_t WHERE_SHOWN = 24;
 constexpr uint32_t PAD_FROM = 200;        // no buttons before: a boot ROM may wait for them
+constexpr int64_t  CLOCK_AHEAD = 5000000; // seconds the second device's clock is ahead
+constexpr int32_t  ZONE_AHEAD = 9 * 3600; // and its time zone, in seconds
 
 struct Options
 {
@@ -53,6 +58,7 @@ struct Options
     const char* contents[PLAYERS] = {};
     uint32_t frames = 1200;
     uint32_t solo = 300;
+    uint32_t reset = UINT32_MAX;          // the frame of player 2's RESET
     bool where = false;                   // tell the differing bytes after
     uint32_t where_frames = 0;            // this many frames
     bool state = false;                   // compare the whole state, not the RAM
@@ -150,11 +156,16 @@ static bool machine_open(Machine* machine, const Options* options, uint32_t own)
     }
     machine->hosts[own].link = &machine->session;
     machine->hosts[own].link_console = 0;
+    for (uint32_t i = 0; i < PLAYERS; i++)
+    {
+        machine->hosts[i].calendar_ahead = own == 0 ? 0 : CLOCK_AHEAD;
+    }
     if (!load_console(machine, own))
     {
         std::printf("FAIL could not load %s with %s\n", options->core, options->contents[own]);
         return false;
     }
+    machine->hosts[own].calendar_offset += own == 0 ? 0 : ZONE_AHEAD;
     return true;
 }
 
@@ -205,12 +216,23 @@ static bool machine_begin(Machine* machine, const std::vector<uint8_t>* solo)
             return false;
         }
     }
-    return libretro_link_pair_start(&machine->pair);
+    if (!libretro_link_pair_start(&machine->pair))
+    {
+        return false;
+    }
+    // Played by the engine from its first frame: the clocks are held.
+    RollbackGame game = libretro_link_pair_game(&machine->pair);
+    game.set_played(game.user, true);
+    return true;
 }
 
 static bool run_at(Machine* machine, uint32_t frame)
 {
     RollbackInput inputs[PLAYERS] = {pad_at(0, frame), pad_at(1, frame)};
+    if (frame == machine->options->reset)
+    {
+        inputs[1].events = ROLLBACK_EVENT_RESET;
+    }
     return libretro_link_pair_run(&machine->pair, inputs);
 }
 
@@ -382,7 +404,6 @@ static bool goes_back(Machine* machine, const std::vector<uint8_t>* solo, const 
     double frame_ms = 0.0;
     uint32_t saves = 0;
     uint32_t loads = 0;
-    game.set_played(game.user, true);
     for (uint32_t frame = 0; frame < reference->size() && ok; frame++)
     {
         uint32_t slot = frame % (BACK_MAX + 1);
@@ -484,6 +505,10 @@ static bool parse(int argc, char** argv, Options* options)
         {
             options->solo = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
         }
+        else if (std::strcmp(argument, "--reset") == 0 && more)
+        {
+            options->reset = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+        }
         else if (std::strcmp(argument, "--where") == 0 && more)
         {
             options->where = true;
@@ -534,7 +559,7 @@ int main(int argc, char** argv)
     if (!parse(argc, argv, &options))
     {
         std::printf("usage: libretro_link_measure <core> <content> [content of player 2] [--frames N] [--solo N] "
-                    "[--state] [--where N] [--set KEY=VALUE]...\n");
+                    "[--reset N] [--state] [--where N] [--set KEY=VALUE]...\n");
         return 2;
     }
     host_log_set_min_level(LogLevel::warning);
@@ -588,6 +613,7 @@ int main(int argc, char** argv)
                     static_cast<unsigned long long>(host_side.session.stats.sends - sends), changes,
                     options.state ? "state" : "RAM");
         print_ram(&host_side);
+        std::printf("  ended with %016llx\n", static_cast<unsigned long long>(reference.empty() ? 0 : reference.back()));
         bool again = played_the_same(&host_side, solo, &reference, "again");
         bool other = played_the_same(&guest_side, solo, &reference, "other side");
         bool drawn = goes_back(&host_side, solo, &reference, false);

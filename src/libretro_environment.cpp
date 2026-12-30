@@ -14,6 +14,8 @@
 #include "host_log.h"
 #include "host_utf8.h"
 #include "libretro.h"
+#include "libretro_calendar.h"
+#include "libretro_host_calendar.h"
 #include "libretro_host_internal.h"
 #include "libretro_link_session.h"
 #include "libretro_netpacket.h"
@@ -760,6 +762,22 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
             return EnvironmentResult::handled;
         }
 
+        // --- Clock (experimental, gambatte-libretro pull request #292) ---------
+
+        case RETRO_ENVIRONMENT_GET_CALENDAR_TIME_INTERFACE:
+        {
+            if (data == nullptr)
+            {
+                return null_data(note, note_size);
+            }
+            if (!libretro_host_calendar_environment(static_cast<retro_calendar_time_interface*>(data)))
+            {
+                std::snprintf(note, note_size, "refused (version 0)");
+                return EnvironmentResult::rejected;
+            }
+            return EnvironmentResult::handled;
+        }
+
         // --- Link (experimental, RetroArch pull request #20167) ---------------
 
         case RETRO_ENVIRONMENT_GET_LINK_INTERFACE:
@@ -915,6 +933,10 @@ static const char* command_name(uint32_t command)
     if (command == RETRO_ENVIRONMENT_GET_LINK_INTERFACE)
     {
         return "GET_LINK_INTERFACE";
+    }
+    if (command == RETRO_ENVIRONMENT_GET_CALENDAR_TIME_INTERFACE)
+    {
+        return "GET_CALENDAR_TIME_INTERFACE";
     }
     return libretro_environment_command_name(command);
 }

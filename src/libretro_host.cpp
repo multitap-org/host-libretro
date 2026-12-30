@@ -12,6 +12,7 @@
 
 #include "host_fs.h"
 #include "host_log.h"
+#include "libretro_host_calendar.h"
 #include "libretro_host_internal.h"
 #include "libretro_link_session.h"
 
@@ -293,6 +294,7 @@ bool libretro_host_load_game(LibretroHost* host, const char* content_path)
         }
 
         host_log(LogLevel::info, "Starting core without content");
+        libretro_host_calendar_start(host);
         libretro_host_enter(host);
         loaded = host->core.retro_load_game(nullptr);
         libretro_host_leave(host);
@@ -320,6 +322,7 @@ bool libretro_host_load_game(LibretroHost* host, const char* content_path)
         host_log(LogLevel::info, "Loading content %s (%s)", host->content_path,
                  host->system_info.need_fullpath ? "by path" : "from memory");
 
+        libretro_host_calendar_start(host);
         libretro_host_enter(host);
         loaded = host->core.retro_load_game(&game);
         libretro_host_leave(host);
@@ -435,6 +438,7 @@ bool libretro_host_load_game_special(LibretroHost* host, const char* ident, cons
         }
         host_log(LogLevel::info, "Starting subsystem %s (%s, id %u)", subsystem->ident, subsystem->description,
                  subsystem->id);
+        libretro_host_calendar_start(host);
         libretro_host_enter(host);
         ready = host->core.retro_load_game_special(subsystem->id, games.data(), path_count);
         libretro_host_leave(host);
