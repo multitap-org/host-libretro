@@ -169,6 +169,13 @@ bool libretro_rollback_snapshot(LibretroHost* host, std::vector<uint8_t>* out);
 // the core refused it.
 bool libretro_rollback_load_snapshot(LibretroHost* host, const uint8_t* data, size_t size);
 
+// Only a core's save RAM and clock, for a snapshot of more than one core: a
+// size (32 bits, little endian) and the bytes of each, added to `out`, and put
+// back from the start of `data` (`used`: how much of it they were). False
+// (logged) if they are cut; nothing went in then.
+void libretro_rollback_add_memory(LibretroHost* host, std::vector<uint8_t>* out);
+bool libretro_rollback_load_memory(LibretroHost* host, const uint8_t* data, size_t size, size_t* used);
+
 // A player's input for `frame`, from the network. Returns false for a frame
 // past the next one expected from that player, or too far ahead of what runs;
 // true (and ignored) for one already confirmed.

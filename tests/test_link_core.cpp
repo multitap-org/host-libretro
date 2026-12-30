@@ -19,6 +19,7 @@
 #include <cstring>
 
 #include "libretro.h"
+#include "libretro_calendar.h"
 #include "libretro_extensions.h"
 #include "libretro_link.h"
 
@@ -63,6 +64,12 @@ static retro_link_interface  g_link = {};
 static retro_link_port_t*    g_port = nullptr;
 #endif
 
+// The cartridge's save, which the frontend fills and this core only keeps: it
+// isn't in the state, as in some cores.
+static uint8_t  g_save[64] = {};
+// The option's value as the game loaded, into everything its RAM does.
+static uint32_t g_salt = 0;
+
 static uint32_t mix(uint32_t value, uint32_t with)
 {
     value = (value ^ with) * 2654435761u;
@@ -83,7 +90,7 @@ static void keep_word(uint64_t tick, uint32_t value)
 static bool do_step(uint64_t port_tick, uint32_t pad, uint32_t* word)
 {
     uint32_t at = RAM_FIRST + static_cast<uint32_t>(g_console.clock / STEP) % (RAM_WORDS - RAM_FIRST);
-    uint32_t value = mix(g_console.ram[at], pad + static_cast<uint32_t>(g_console.clock));
+    uint32_t value = mix(g_console.ram[at], pad + static_cast<uint32_t>(g_console.clock) + g_salt);
     uint64_t kept = 0;
     for (uint64_t i = 0; i < g_console.pending_count; i++)
     {
@@ -302,11 +309,19 @@ bool retro_unserialize(const void* data, size_t size)
 
 void* retro_get_memory_data(unsigned id)
 {
+    if (id == RETRO_MEMORY_SAVE_RAM)
+    {
+        return g_save;
+    }
     return id == RETRO_MEMORY_SYSTEM_RAM ? g_console.ram : nullptr;
 }
 
 size_t retro_get_memory_size(unsigned id)
 {
+    if (id == RETRO_MEMORY_SAVE_RAM)
+    {
+        return sizeof(g_save);
+    }
     return id == RETRO_MEMORY_SYSTEM_RAM ? sizeof(g_console.ram) : 0;
 }
 
@@ -316,6 +331,16 @@ bool retro_load_game(const retro_game_info*)
     if (!g_environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format))
     {
         return false;
+    }
+    // Asked as the link cores do, to be one that holds its clock (it reads none).
+    retro_calendar_time_interface calendar = {};
+    calendar.interface_version = RETRO_CALENDAR_TIME_INTERFACE_VERSION;
+    g_environment(RETRO_ENVIRONMENT_GET_CALENDAR_TIME_INTERFACE, &calendar);
+    retro_variable salt = { "test_link_salt", nullptr };
+    g_salt = 0;
+    if (g_environment(RETRO_ENVIRONMENT_GET_VARIABLE, &salt) && salt.value != nullptr)
+    {
+        g_salt = static_cast<uint32_t>(salt.value[0] - '0');
     }
     g_console = Console{};
     cable_attach();
@@ -330,6 +355,8 @@ void retro_unload_game(void)
 void retro_set_environment(retro_environment_t callback)
 {
     g_environment = callback;
+    static const retro_variable OPTIONS[] = { { "test_link_salt", "Salt; 0|1|2" }, { nullptr, nullptr } };
+    g_environment(RETRO_ENVIRONMENT_SET_VARIABLES, const_cast<retro_variable*>(OPTIONS));
     bool no_game = true;
     callback(RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME, &no_game);
 }

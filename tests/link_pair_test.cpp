@@ -321,6 +321,51 @@ static void test_carried(const std::vector<uint8_t>* solo, const std::vector<uin
     check(!libretro_link_pair_save(&from->pair, broken.data(), 100, &written), "no room for the state: refused");
 }
 
+// Everything another device needs: the save memory too, which this core's state hasn't.
+static void test_snapshot(const std::vector<uint8_t>* solo, const std::vector<uint64_t>& hashes)
+{
+    Machine* from = &g_machines[0];
+    Machine* to = &g_machines[1];
+    check(libretro_link_pair_supported(&from->session, &from->hosts[from->own]), "a core that can be played so");
+    check(machine_begin(from, solo) && machine_begin(to, solo), "snapshot: both begin");
+    for (uint32_t player = 0; player < PLAYERS; player++)
+    {
+        const uint8_t* save = nullptr;
+        size_t size = 0;
+        check(libretro_host_memory(&from->hosts[player], RETRO_MEMORY_SAVE_RAM, &save, &size), "snapshot: a save memory");
+        std::memset(const_cast<uint8_t*>(save), static_cast<int>(0x40 + player), size);
+    }
+    for (uint32_t frame = 0; frame < 100; frame++)
+    {
+        RollbackInput inputs[PLAYERS] = { input_of(0, frame), input_of(1, frame) };
+        libretro_link_pair_run(&from->pair, inputs);
+    }
+    std::vector<uint8_t> snapshot;
+    check(libretro_link_pair_snapshot(&from->pair, &snapshot), "snapshot: taken");
+    bool refused = true;
+    for (size_t size = 0; size < snapshot.size(); size += 1 + size / 8)
+    {
+        refused = !libretro_link_pair_load_snapshot(&to->pair, snapshot.data(), size) && refused;
+    }
+    check(refused, "snapshot: a cut one is refused");
+    check(libretro_link_pair_load_snapshot(&to->pair, snapshot.data(), snapshot.size()), "snapshot: loaded in the other machine");
+    for (uint32_t player = 0; player < PLAYERS; player++)
+    {
+        const uint8_t* save = nullptr;
+        size_t size = 0;
+        check(libretro_host_memory(&to->hosts[player], RETRO_MEMORY_SAVE_RAM, &save, &size) && save[0] == 0x40 + player &&
+                  save[size - 1] == 0x40 + player,
+              "snapshot: each console's own save");
+    }
+    bool same = true;
+    for (uint32_t frame = 100; frame < FRAMES; frame++)
+    {
+        RollbackInput inputs[PLAYERS] = { input_of(0, frame), input_of(1, frame) };
+        same = libretro_link_pair_run(&to->pair, inputs) && ram_hash(to) == hashes[frame] && same;
+    }
+    check(same, "snapshot: it goes on the same there");
+}
+
 static void test_hidden(const std::vector<uint8_t>* solo)
 {
     Machine* machine = &g_machines[1];
@@ -377,6 +422,7 @@ int main(int argc, char** argv)
         {
             test_late_inputs(solo, hashes[0].back());
             test_carried(solo, hashes[0]);
+            test_snapshot(solo, hashes[0]);
         }
         test_hidden(solo);
     }

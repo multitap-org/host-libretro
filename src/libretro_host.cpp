@@ -173,6 +173,7 @@ bool libretro_host_load_core(LibretroHost* host, const char* core_path, const Li
     host->netpacket = LibretroNetpacketHost{};
     host->core_run_ahead_max = 0;   // a core offers its run-ahead again at init
     host->serialization_quirks = 0;
+    host->calendar_asked = false;
     host->hidden = false;
     host->savestate_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
     host->text_input = LibretroTextInput{};

@@ -20,6 +20,13 @@ static LibretroHost* leader_of(const LibretroLinkPair* pair)
     return pair->consoles[0]->link_console == 0 ? pair->consoles[0] : pair->consoles[1];
 }
 
+bool libretro_link_pair_supported(LibretroLinkSession* session, LibretroHost* leader)
+{
+    bool cable = libretro_link_session_leader_info(session).interface_given ||
+                 libretro_link_session_follower_run(session) == LibretroLinkRun::turns;
+    return cable && leader->calendar_asked && libretro_rollback_support(leader) == RollbackSupport::rollback;
+}
+
 void libretro_link_pair_follow(LibretroHost* host)
 {
     bool runs = true;
@@ -148,6 +155,45 @@ bool libretro_link_pair_load(LibretroLinkPair* pair, const uint8_t* data, size_t
         at += sizes[i];
     }
     return libretro_link_session_load_state(pair->session, data + at, size - at);
+}
+
+bool libretro_link_pair_snapshot(LibretroLinkPair* pair, std::vector<uint8_t>* out)
+{
+    out->clear();
+    for (uint32_t i = 0; i < LIBRETRO_LINK_PAIR_CONSOLES; i++)
+    {
+        libretro_rollback_add_memory(pair->consoles[i], out);
+    }
+    size_t room = libretro_link_pair_state_room(pair);
+    if (room == 0)
+    {
+        host_log(LogLevel::error, "Link pair: a core has no state to send");
+        return false;
+    }
+    size_t at = out->size();
+    out->resize(at + room, 0);
+    size_t written = 0;
+    if (!libretro_link_pair_save(pair, out->data() + at, room, &written))
+    {
+        return false;
+    }
+    out->resize(at + written);
+    return true;
+}
+
+bool libretro_link_pair_load_snapshot(LibretroLinkPair* pair, const uint8_t* data, size_t size)
+{
+    size_t at = 0;
+    for (uint32_t i = 0; i < LIBRETRO_LINK_PAIR_CONSOLES; i++)
+    {
+        size_t used = 0;
+        if (!libretro_rollback_load_memory(pair->consoles[i], data + at, size - at, &used))
+        {
+            return false;
+        }
+        at += used;
+    }
+    return libretro_link_pair_load(pair, data + at, size - at);
 }
 
 bool libretro_link_pair_hash_ram(LibretroLinkPair* pair, uint64_t* hash)

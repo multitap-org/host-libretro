@@ -304,6 +304,7 @@ struct LibretroHost
     bool                    rolls_back = false;         // a LibretroRollback plays it: no run-ahead of its own
     // The clock its cartridge reads (libretro_host_calendar.h): the time its
     // game was loaded, in nanoseconds since 1970, and the time zone then, in seconds east of UTC.
+    bool                    calendar_asked  = false;    // its core asked for it, so it can hold the clock (set while it loads)
     int64_t                 calendar_start  = 0;
     int32_t                 calendar_offset = 0;
     int64_t                 calendar_ahead  = 0;        // seconds: for tests, another device's clock

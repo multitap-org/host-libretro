@@ -40,6 +40,13 @@ struct LibretroLinkPair
     uint32_t shown = 0;       // the console this device plays: the other one is never drawn
 };
 
+// Whether two of this game's core can be played so, asked with its game
+// running as the leader: its states can be sent, it has our link cable, and it
+// holds its clock while it is played (libretro_host_calendar.h). The last also
+// tells the builds whose state has what is on the cable from the older ones:
+// each of our link cores got both together.
+bool libretro_link_pair_supported(LibretroLinkSession* session, LibretroHost* leader);
+
 // The follower's run once its game is loaded and it joined: its frames, until
 // the session stops it.
 void libretro_link_pair_follow(LibretroHost* host);
@@ -59,6 +66,14 @@ bool libretro_link_pair_start(LibretroLinkPair* pair);
 size_t libretro_link_pair_state_room(LibretroLinkPair* pair);
 bool libretro_link_pair_save(LibretroLinkPair* pair, uint8_t* data, size_t room, size_t* written);
 bool libretro_link_pair_load(LibretroLinkPair* pair, const uint8_t* data, size_t size);
+
+// The two and the cable as they are, for another device to go on from: each
+// core's save memory (not every core keeps it in its state), then the state.
+// Allocates: not for every frame.
+bool libretro_link_pair_snapshot(LibretroLinkPair* pair, std::vector<uint8_t>* out);
+// Puts one from another device in: every size in it is checked. The two must
+// have settled. False (logged) if it is malformed or a core refused it.
+bool libretro_link_pair_load_snapshot(LibretroLinkPair* pair, const uint8_t* data, size_t size);
 
 // One frame of both, each with its player's input on its port 1. A RESET
 // resets that player's console.

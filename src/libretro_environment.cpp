@@ -775,6 +775,7 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
                 std::snprintf(note, note_size, "refused (version 0)");
                 return EnvironmentResult::rejected;
             }
+            host->calendar_asked = true;
             return EnvironmentResult::handled;
         }
 

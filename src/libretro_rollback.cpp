@@ -376,6 +376,50 @@ bool libretro_rollback_load_snapshot(LibretroHost* host, const uint8_t* data, si
     return true;
 }
 
+void libretro_rollback_add_memory(LibretroHost* host, std::vector<uint8_t>* out)
+{
+    for (uint32_t part = 0; part + 1 < SNAPSHOT_PARTS; part++)
+    {
+        const uint8_t* data = nullptr;
+        size_t size = 0;
+        bool there = libretro_host_memory(host, SNAPSHOT_MEMORY[part], &data, &size);
+        uint8_t bytes[4] = {};
+        put_u32(bytes, there ? static_cast<uint32_t>(size) : 0);
+        out->insert(out->end(), bytes, bytes + sizeof(bytes));
+        if (there)
+        {
+            out->insert(out->end(), data, data + size);
+        }
+    }
+}
+
+bool libretro_rollback_load_memory(LibretroHost* host, const uint8_t* data, size_t size, size_t* used)
+{
+    size_t at[SNAPSHOT_PARTS - 1] = {};
+    size_t sizes[SNAPSHOT_PARTS - 1] = {};
+    size_t end = 0;
+    for (uint32_t part = 0; part + 1 < SNAPSHOT_PARTS; part++)
+    {
+        at[part] = end + 4;
+        sizes[part] = size - end >= 4 ? get_u32(data + end) : 0;
+        if (size - end < 4 || sizes[part] > size - at[part])
+        {
+            host_log(LogLevel::error, "Rollback: the save memory received is cut (%zu bytes)", size);
+            return false;
+        }
+        end = at[part] + sizes[part];
+    }
+    for (uint32_t part = 0; part + 1 < SNAPSHOT_PARTS; part++)
+    {
+        if (sizes[part] > 0)
+        {
+            load_memory(host, SNAPSHOT_MEMORY[part], data + at[part], sizes[part]);
+        }
+    }
+    *used = end;
+    return true;
+}
+
 // ---------------------------------------------------------------------------
 // Inputs
 // ---------------------------------------------------------------------------
