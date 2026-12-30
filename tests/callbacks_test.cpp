@@ -1,7 +1,8 @@
-// Checks three things of the host's callbacks: a core thread's calls (no
+// Checks four things of the host's callbacks: a core thread's calls (no
 // current host) are logged once, not at every sample; a long text answer is
-// kept in the recorded event cut at a UTF-8 character, not through one; and a
-// core's status line resent every frame is logged only when it changes.
+// kept in the recorded event cut at a UTF-8 character, not through one; a
+// core's status line resent every frame is logged only when it changes; and
+// whether the core reads a mouse is known while it does.
 //
 // Usage: host_libretro_callbacks_test <test core>
 // Exit code 0 = all checks passed. Each failure is printed.
@@ -145,6 +146,21 @@ int main(int argc, char** argv)
     g_status_host = host;
     lines = log_lines_during(argv[2], status_lines);
     check(lines == 2, "a status line is logged only when it changes");
+
+    // The test core reads only the RetroPad; a mouse read counts for a while.
+    check(!libretro_host_reads_mouse(host), "no mouse read: the game has no mouse");
+    libretro_host_enter(host);
+    libretro_host_input_state_callback(1, RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_MOUSE, 1), 0, RETRO_DEVICE_ID_MOUSE_X);
+    libretro_host_leave(host);
+    check(libretro_host_reads_mouse(host), "a mouse read, a subclass too: it has one");
+    for (uint64_t i = 0; i + 1 < LIBRETRO_MOUSE_READ_FRAMES; i++)
+    {
+        libretro_host_run_frame(host);
+    }
+    check(libretro_host_reads_mouse(host), "... and still a moment later");
+    libretro_host_run_frame(host);
+    libretro_host_run_frame(host);
+    check(!libretro_host_reads_mouse(host), "not read any more: it has none");
 
     libretro_host_unload_core(host);
     delete host;

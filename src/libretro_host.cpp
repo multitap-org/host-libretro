@@ -169,6 +169,7 @@ bool libretro_host_load_core(LibretroHost* host, const char* core_path, const Li
     host->target_sample_rate = config->target_sample_rate;
     host->fast_forwarding = false;
     host->fast_forward_inhibited = false;
+    host->mouse_read_frame = 0;
     std::snprintf(host->username, sizeof(host->username), "%s", config->username != nullptr ? config->username : "");
     host->netpacket = LibretroNetpacketHost{};
     host->core_run_ahead_max = 0;   // a core offers its run-ahead again at init
@@ -650,6 +651,11 @@ bool libretro_host_linked(const LibretroHost* host)
 {
     return host->link != nullptr &&
            (libretro_link_session_has_follower(host->link) || libretro_netpacket_net_linked(host->link));
+}
+
+bool libretro_host_reads_mouse(const LibretroHost* host)
+{
+    return host->mouse_read_frame != 0 && host->stats.frames_run < host->mouse_read_frame + LIBRETRO_MOUSE_READ_FRAMES;
 }
 
 bool libretro_host_fast_forward_inhibited(const LibretroHost* host)

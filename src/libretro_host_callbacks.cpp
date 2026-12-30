@@ -216,5 +216,9 @@ int16_t RETRO_CALLCONV libretro_host_input_state_callback(unsigned port, unsigne
         return 0;
     }
 
+    if ((device & RETRO_DEVICE_MASK) == RETRO_DEVICE_MOUSE)
+    {
+        host->mouse_read_frame = host->stats.frames_run + 1;
+    }
     return libretro_input_read(&host->input, port, device, index, id);
 }

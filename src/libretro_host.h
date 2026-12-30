@@ -265,6 +265,10 @@ struct LibretroHost
                                                           RETRO_DEVICE_JOYPAD, RETRO_DEVICE_JOYPAD, RETRO_DEVICE_JOYPAD,
                                                           RETRO_DEVICE_JOYPAD, RETRO_DEVICE_JOYPAD};
 
+    // stats.frames_run + 1 when the core last read a mouse (RETRO_DEVICE_MOUSE),
+    // on any port; 0: it hasn't (libretro_host_reads_mouse).
+    uint64_t mouse_read_frame = 0;
+
     // Rumble the core asked for (GET_RUMBLE_INTERFACE), per port: strong and
     // weak motor, 0..0xffff. The frontend plays it on the port's controller.
     uint16_t rumble[LIBRETRO_MAX_PORTS][2] = {};
@@ -402,6 +406,12 @@ bool libretro_host_linked(const LibretroHost* host);
 // while its console got a packet from a peer in the last
 // LIBRETRO_NETPACKET_TALKING: the session starts before the game uses it.
 bool libretro_host_fast_forward_inhibited(const LibretroHost* host);
+
+// The game that runs plays with a mouse: its core read one (RETRO_DEVICE_MOUSE)
+// in the last LIBRETRO_MOUSE_READ_FRAMES it ran. By what it reads, not by the
+// port's device: DOSBox Pure reads one whatever is plugged in.
+constexpr uint64_t LIBRETRO_MOUSE_READ_FRAMES = 60;
+bool libretro_host_reads_mouse(const LibretroHost* host);
 
 // One of the core's memory areas (RETRO_MEMORY_SYSTEM_RAM...), or false.
 bool libretro_host_memory(LibretroHost* host, unsigned id, const uint8_t** data, size_t* size);
