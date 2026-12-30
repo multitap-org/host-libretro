@@ -381,6 +381,36 @@ static void test_hidden(const std::vector<uint8_t>* solo)
     check(!machine->hosts[0].hidden && !machine->hosts[1].hidden, "none once it isn't played");
 }
 
+// Netplay over: the player's console, the bus's second on machine 1, is its
+// first again, and a new follower plays with it.
+static void test_numbers_back()
+{
+    Machine* machine = &g_machines[1];
+    check(machine->session.bus_numbers[0] == 1, "numbers: player 2's console was the bus's second");
+    const link_bus* before = machine->session.bus;
+    libretro_link_session_finish_console(&machine->session, machine->follower);
+    machine->follower = 0;
+    bool own = true;
+    for (uint32_t i = 0; i < LIBRETRO_LINK_CONSOLES; i++)
+    {
+        own = own && machine->session.bus_numbers[i] == i;
+    }
+    check(own && machine->session.bus != before, "numbers: alone, every console has its own again, on a new bus");
+    bool runs = true;
+    for (uint32_t i = 0; i < 10; i++)
+    {
+        runs = runs && libretro_host_run_frame(&machine->hosts[machine->own]);
+    }
+    check(runs, "numbers: its game goes on alone");
+    check(machine_link(machine), "numbers: and a new follower links with it");
+    uint32_t words = ram_word(machine, machine->own, 0);
+    for (uint32_t i = 0; i < 30; i++)
+    {
+        runs = runs && libretro_host_run_frame(&machine->hosts[machine->own]);
+    }
+    check(runs && ram_word(machine, machine->own, 0) != words, "numbers: words go through the new cable");
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 4)
@@ -425,6 +455,7 @@ int main(int argc, char** argv)
             test_snapshot(solo, hashes[0]);
         }
         test_hidden(solo);
+        test_numbers_back();
     }
     for (uint32_t i = 0; i < MACHINES; i++)
     {

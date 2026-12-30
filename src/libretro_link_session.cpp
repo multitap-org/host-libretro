@@ -1232,6 +1232,30 @@ void libretro_link_session_stop_console(LibretroLinkSession* session, uint32_t c
     tell_change(session);
 }
 
+static bool replace_bus(LibretroLinkSession* session, uint32_t leader_number, uint32_t console, uint32_t number);
+
+// start_over gave the two consoles each other's numbers (the player's console
+// as the bus's second). Once the leader is alone, each has its own again, on a
+// new bus: the next follower finds the leader first, as always. Under the lock.
+static void own_numbers(LibretroLinkSession* session)
+{
+    bool own = true;
+    bool alone = true;
+    for (uint32_t i = 0; i < LIBRETRO_LINK_CONSOLES; i++)
+    {
+        own = own && session->bus_numbers[i] == i;
+        alone = alone && (i == 0 || !session->consoles[i].taken);
+    }
+    if (own || !alone || session->bus == nullptr)
+    {
+        return;
+    }
+    if (!replace_bus(session, 0, 0, 0))
+    {
+        host_log(LogLevel::warning, "Link: the console keeps its number on the cable (no memory, or a port was refused)");
+    }
+}
+
 void libretro_link_session_finish_console(LibretroLinkSession* session, uint32_t console)
 {
     if (console == 0 || console >= LIBRETRO_LINK_CONSOLES)
@@ -1263,6 +1287,7 @@ void libretro_link_session_finish_console(LibretroLinkSession* session, uint32_t
     session_lock(session);
     std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
     session->consoles[console].taken = false;
+    own_numbers(session);
 }
 
 bool libretro_link_session_direct(LibretroLinkSession* session, uint32_t console, retro_ext_direct_link* link)
@@ -1364,6 +1389,55 @@ static bool give_ports(link_bus* bus, uint32_t number, const LibretroLinkConsole
     return true;
 }
 
+// A new bus with the leader on it as `leader_number` and `console` (0: nobody
+// else) as `number`, each with what its core gave the old one. Every other
+// number stays a console's own. False (the old bus stays) if the new one
+// can't be made. Under the lock, no console in a frame.
+static bool replace_bus(LibretroLinkSession* session, uint32_t leader_number, uint32_t console, uint32_t number)
+{
+    link_bus* bus = link_bus_new(LIBRETRO_LINK_CONSOLES);
+    uint32_t count = console != 0 ? 2 : 1;
+    uint32_t numbers[2] = {leader_number, number};
+    LibretroLinkConsole* consoles[2] = {&session->consoles[0], &session->consoles[console]};
+    retro_link_port_t* handles[2][LIBRETRO_LINK_PORTS_MAX] = {};
+    bool ok = bus != nullptr;
+    // The bus's first console first, so its records are made in one order.
+    uint32_t first = count == 2 && number < leader_number ? 1 : 0;
+    for (uint32_t i = 0; i < count && ok; i++)
+    {
+        uint32_t which = i == 0 ? first : 1 - first;
+        ok = give_ports(bus, numbers[which], consoles[which], handles[which]);
+    }
+    if (!ok)
+    {
+        link_bus_free(bus);
+        return false;
+    }
+    link_bus_free(session->bus);
+    session->bus = bus;
+    for (uint32_t i = 0; i < LIBRETRO_LINK_CONSOLES; i++)
+    {
+        session->bus_numbers[i] = i;
+    }
+    session->bus_numbers[0] = leader_number;
+    if (console != 0)
+    {
+        session->bus_numbers[console] = number;
+        if (console != 1)
+        {
+            session->bus_numbers[1] = console;   // the number the follower left free
+        }
+    }
+    for (uint32_t which = 0; which < count; which++)
+    {
+        for (uint32_t i = 0; i < LIBRETRO_LINK_PORTS_MAX; i++)
+        {
+            consoles[which]->ports[i].bus_port = handles[which][i];
+        }
+    }
+    return true;
+}
+
 bool libretro_link_session_start_over(LibretroLinkSession* session, bool follower_first)
 {
     session_lock(session);
@@ -1374,42 +1448,14 @@ bool libretro_link_session_start_over(LibretroLinkSession* session, bool followe
         return false;
     }
     uint32_t console = session->turn_console;
-    uint32_t numbers[2] = {follower_first ? 1u : 0u, follower_first ? 0u : 1u};   // the leader's, the follower's
-    LibretroLinkConsole* pair[2] = {&session->consoles[0], &session->consoles[console]};
-    link_bus* bus = link_bus_new(LIBRETRO_LINK_CONSOLES);
-    retro_link_port_t* handles[2][LIBRETRO_LINK_PORTS_MAX] = {};
-    bool ok = bus != nullptr;
-    // The bus's first console first, so its records are made in one order.
-    for (uint32_t number = 0; number < 2 && ok; number++)
-    {
-        uint32_t which = numbers[0] == number ? 0 : 1;
-        ok = give_ports(bus, number, pair[which], handles[which]);
-    }
-    if (!ok)
+    if (!replace_bus(session, follower_first ? 1 : 0, console, follower_first ? 0 : 1))
     {
         host_log(LogLevel::error, "Link: the consoles can't start over (the bus refused a port, or no memory)");
-        link_bus_free(bus);
         return false;
     }
-    link_bus_free(session->bus);
-    session->bus = bus;
-    // Every other number stays a console's own: nobody else is on the bus.
-    for (uint32_t i = 0; i < LIBRETRO_LINK_CONSOLES; i++)
-    {
-        session->bus_numbers[i] = i;
-    }
-    session->bus_numbers[0] = numbers[0];
-    session->bus_numbers[console] = numbers[1];
-    if (console != 1)
-    {
-        session->bus_numbers[1] = console;   // the number the follower left free
-    }
+    LibretroLinkConsole* pair[2] = {&session->consoles[0], &session->consoles[console]};
     for (uint32_t which = 0; which < 2; which++)
     {
-        for (uint32_t i = 0; i < LIBRETRO_LINK_PORTS_MAX; i++)
-        {
-            pair[which]->ports[i].bus_port = handles[which][i];
-        }
         pair[which]->frames_started = 0;
         pair[which]->first_frame = 0;
     }
