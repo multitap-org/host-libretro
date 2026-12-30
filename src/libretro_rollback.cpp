@@ -62,7 +62,11 @@ static void mark_wrong(LibretroRollback* rollback, uint32_t frame)
 
 uint64_t libretro_rollback_hash(const uint8_t* data, size_t size)
 {
-    uint64_t hash = 0xcbf29ce484222325ull;
+    return libretro_rollback_hash_more(0xcbf29ce484222325ull, data, size);
+}
+
+uint64_t libretro_rollback_hash_more(uint64_t hash, const uint8_t* data, size_t size)
+{
     size_t at = 0;
     for (; at + sizeof(uint64_t) <= size; at += sizeof(uint64_t))
     {
@@ -95,6 +99,76 @@ RollbackSupport libretro_rollback_support(LibretroHost* host)
 }
 
 // ---------------------------------------------------------------------------
+// One core as a RollbackGame (`user` is its LibretroHost)
+// ---------------------------------------------------------------------------
+
+static size_t core_state_room(void* user)
+{
+    return libretro_host_state_size(static_cast<LibretroHost*>(user));
+}
+
+static bool core_save(void* user, uint8_t* data, size_t room, size_t* written)
+{
+    LibretroHost* host = static_cast<LibretroHost*>(user);
+    size_t size = libretro_host_state_size(host);
+    if (size == 0 || size > room || !libretro_host_serialize_to(host, data, size))
+    {
+        return false;
+    }
+    *written = size;
+    return true;
+}
+
+static bool core_load(void* user, const uint8_t* data, size_t size)
+{
+    return libretro_host_unserialize(static_cast<LibretroHost*>(user), data, size);
+}
+
+static bool core_run(void* user, const RollbackInput* inputs, uint32_t players)
+{
+    LibretroHost* host = static_cast<LibretroHost*>(user);
+    LibretroInputState state;
+    uint8_t events = 0;
+    for (uint32_t p = 0; p < players; p++)
+    {
+        state.joypad_buttons[p] = inputs[p].buttons;
+        std::memcpy(state.analog[p], inputs[p].analog, sizeof(inputs[p].analog));
+        events |= inputs[p].events;
+    }
+    if ((events & ROLLBACK_EVENT_RESET) != 0)
+    {
+        libretro_host_reset(host);
+    }
+    libretro_host_set_input(host, &state);
+    return libretro_host_run_frame(host);
+}
+
+static bool core_hash_ram(void* user, uint64_t* hash)
+{
+    const uint8_t* data = nullptr;
+    size_t size = 0;
+    if (!libretro_host_memory(static_cast<LibretroHost*>(user), RETRO_MEMORY_SYSTEM_RAM, &data, &size))
+    {
+        return false;
+    }
+    *hash = libretro_rollback_hash(data, size);
+    return true;
+}
+
+static void core_set_played(void* user, bool played)
+{
+    LibretroHost* host = static_cast<LibretroHost*>(user);
+    libretro_host_set_savestate_context(host, played ? RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY
+                                                     : RETRO_SAVESTATE_CONTEXT_NORMAL);
+    host->rolls_back = played;
+}
+
+static void core_set_hidden(void* user, bool hidden)
+{
+    libretro_host_set_hidden(static_cast<LibretroHost*>(user), hidden);
+}
+
+// ---------------------------------------------------------------------------
 // Create, restart, destroy
 // ---------------------------------------------------------------------------
 
@@ -119,6 +193,25 @@ void libretro_rollback_restart(LibretroRollback* rollback)
 
 bool libretro_rollback_create(LibretroRollback* rollback, LibretroHost* host, const RollbackConfig* config)
 {
+    if (!host->game_loaded)
+    {
+        host_log(LogLevel::error, "Rollback: no game is running");
+        return false;
+    }
+    RollbackGame game;
+    game.user = host;
+    game.state_room = core_state_room;
+    game.save = core_save;
+    game.load = core_load;
+    game.run = core_run;
+    game.hash_ram = core_hash_ram;
+    game.set_played = core_set_played;
+    game.set_hidden = core_set_hidden;
+    return libretro_rollback_create_game(rollback, &game, config);
+}
+
+bool libretro_rollback_create_game(LibretroRollback* rollback, const RollbackGame* game, const RollbackConfig* config)
+{
     // A check waits for its frame to be confirmed, at most a depth later: the
     // next one must not come before (there is room for one).
     bool hash_ok = config->hash_every == 0 || config->hash_every > ROLLBACK_MAX_DEPTH;
@@ -128,18 +221,13 @@ bool libretro_rollback_create(LibretroRollback* rollback, LibretroHost* host, co
                  config->depth, config->hash_every);
         return false;
     }
-    if (!host->game_loaded)
-    {
-        host_log(LogLevel::error, "Rollback: no game is running");
-        return false;
-    }
-    size_t size = libretro_host_state_size(host);
+    size_t size = game->state_room(game->user);
     if (size == 0 && config->depth > 0)
     {
         host_log(LogLevel::error, "Rollback: the core can't save states");
         return false;
     }
-    rollback->host = host;
+    rollback->game = *game;
     rollback->config = *config;
     rollback->state_size = size;
     rollback->state_count = config->depth > 0 ? config->depth + 1 : 0;
@@ -150,8 +238,7 @@ bool libretro_rollback_create(LibretroRollback* rollback, LibretroHost* host, co
     rollback->hash_buffer.assign(size, 0);
     rollback->stats = RollbackStats{};
     libretro_rollback_restart(rollback);
-    libretro_host_set_savestate_context(host, RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY);
-    host->rolls_back = true;
+    game->set_played(game->user, true);
     host_log(LogLevel::info, "Rollback: %u players, depth %u, state %zu bytes%s", config->players, config->depth, size,
              config->replay_video ? ", replays drawn" : "");
     return true;
@@ -159,11 +246,10 @@ bool libretro_rollback_create(LibretroRollback* rollback, LibretroHost* host, co
 
 void libretro_rollback_destroy(LibretroRollback* rollback)
 {
-    if (rollback->host != nullptr)
+    if (rollback->game.user != nullptr)
     {
-        libretro_host_set_hidden(rollback->host, false);
-        libretro_host_set_savestate_context(rollback->host, RETRO_SAVESTATE_CONTEXT_NORMAL);
-        rollback->host->rolls_back = false;
+        rollback->game.set_hidden(rollback->game.user, false);
+        rollback->game.set_played(rollback->game.user, false);
     }
     for (uint32_t i = 0; i <= ROLLBACK_MAX_DEPTH; i++)
     {
@@ -173,7 +259,7 @@ void libretro_rollback_destroy(LibretroRollback* rollback)
     rollback->hash_buffer.clear();
     rollback->hash_buffer.shrink_to_fit();
     rollback->state_count = 0;
-    rollback->host = nullptr;
+    rollback->game = RollbackGame{};
 }
 
 // ---------------------------------------------------------------------------
@@ -443,11 +529,10 @@ bool libretro_rollback_set_depth(LibretroRollback* rollback, uint32_t depth)
 static bool save_state(LibretroRollback* rollback, uint32_t frame)
 {
     uint32_t slot = state_slot(rollback, frame);
-    size_t size = libretro_host_state_size(rollback->host);
-    if (size == 0 || size > rollback->state_size ||
-        !libretro_host_serialize_to(rollback->host, rollback->states[slot].data(), size))
+    size_t size = 0;
+    if (!rollback->game.save(rollback->game.user, rollback->states[slot].data(), rollback->state_size, &size))
     {
-        host_log(LogLevel::error, "Rollback: the state of frame %u can't be kept (%zu bytes, room for %zu)", frame, size,
+        host_log(LogLevel::error, "Rollback: the state of frame %u can't be kept (room for %zu bytes)", frame,
                  rollback->state_size);
         rollback->state_frame[slot] = NO_FRAME;
         return false;
@@ -460,26 +545,25 @@ static bool save_state(LibretroRollback* rollback, uint32_t frame)
 // The desync check of the frame about to run, over the game as it is now.
 static void take_hash(LibretroRollback* rollback, uint32_t frame)
 {
-    const uint8_t* data = nullptr;
-    size_t size = 0;
+    uint64_t hash = 0;
     rollback->hash_taken = false;
-    if (rollback->config.hash_state || !libretro_host_memory(rollback->host, RETRO_MEMORY_SYSTEM_RAM, &data, &size))
+    if (rollback->config.hash_state || !rollback->game.hash_ram(rollback->game.user, &hash))
     {
-        size = libretro_host_state_size(rollback->host);
-        if (size == 0 || size > rollback->hash_buffer.size())
+        if (rollback->hash_buffer.empty())
         {
             return;
         }
         // Bytes a core leaves unwritten must be the same on both machines.
-        std::memset(rollback->hash_buffer.data(), 0, size);
-        if (!libretro_host_serialize_to(rollback->host, rollback->hash_buffer.data(), size))
+        size_t size = 0;
+        std::memset(rollback->hash_buffer.data(), 0, rollback->hash_buffer.size());
+        if (!rollback->game.save(rollback->game.user, rollback->hash_buffer.data(), rollback->hash_buffer.size(), &size))
         {
             return;
         }
-        data = rollback->hash_buffer.data();
+        hash = libretro_rollback_hash(rollback->hash_buffer.data(), size);
     }
     rollback->hash_frame = frame;
-    rollback->hash_value = libretro_rollback_hash(data, size);
+    rollback->hash_value = hash;
     rollback->hash_taken = true;
 }
 
@@ -502,22 +586,11 @@ static bool frame_start(LibretroRollback* rollback, uint32_t frame, bool kept)
 static bool run_frame(LibretroRollback* rollback, uint32_t frame)
 {
     uint32_t slot = input_slot(frame);
-    LibretroInputState state;
-    uint8_t events = 0;
     for (uint32_t p = 0; p < rollback->config.players; p++)
     {
-        RollbackInput input = player_input(rollback, p, frame);
-        rollback->used[slot][p] = input;
-        state.joypad_buttons[p] = input.buttons;
-        std::memcpy(state.analog[p], input.analog, sizeof(input.analog));
-        events |= input.events;
+        rollback->used[slot][p] = player_input(rollback, p, frame);
     }
-    if ((events & ROLLBACK_EVENT_RESET) != 0)
-    {
-        libretro_host_reset(rollback->host);
-    }
-    libretro_host_set_input(rollback->host, &state);
-    return libretro_host_run_frame(rollback->host);
+    return rollback->game.run(rollback->game.user, rollback->used[slot], rollback->config.players);
 }
 
 bool libretro_rollback_correct(LibretroRollback* rollback)
@@ -530,7 +603,7 @@ bool libretro_rollback_correct(LibretroRollback* rollback)
     uint32_t from = rollback->wrong_from;
     uint32_t slot = rollback->state_count > 0 ? state_slot(rollback, from) : 0;
     if (rollback->state_count == 0 || rollback->state_frame[slot] != from ||
-        !libretro_host_unserialize(rollback->host, rollback->states[slot].data(), rollback->state_bytes[slot]))
+        !rollback->game.load(rollback->game.user, rollback->states[slot].data(), rollback->state_bytes[slot]))
     {
         host_log(LogLevel::error, "Rollback: no state for frame %u: can't go back", from);
         return false;
@@ -542,14 +615,14 @@ bool libretro_rollback_correct(LibretroRollback* rollback)
     {
         rollback->stats.deepest = back;
     }
-    libretro_host_set_hidden(rollback->host, !rollback->config.replay_video);
+    rollback->game.set_hidden(rollback->game.user, !rollback->config.replay_video);
     bool ok = true;
     for (uint32_t frame = from; frame < rollback->frame && ok; frame++)
     {
         // The replayed timeline replaces the old one, states and check included.
         ok = frame_start(rollback, frame, frame == from) && run_frame(rollback, frame);
     }
-    libretro_host_set_hidden(rollback->host, false);
+    rollback->game.set_hidden(rollback->game.user, false);
     return ok;
 }
 

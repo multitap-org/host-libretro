@@ -96,12 +96,28 @@ constexpr uint32_t LIBRETRO_LINK_PROTOCOL_MAX = 32;     // "gb-sio"
 // ahead of the leader's latest frame start, on its own clock.
 constexpr uint64_t LIBRETRO_LINK_FREE_LEAD = 8;
 
-// A port a console's core attached, as the session tracks it to cable it.
+// A port a console's core attached, as the session tracks it to cable it. Its
+// address is the handle the core gets, not the bus's own one, so the bus can
+// be made again under a running core (libretro_link_session_start_over).
 struct LibretroLinkPortSeen
 {
     uint32_t port = 0;
     char     protocol_id[LIBRETRO_LINK_PROTOCOL_MAX] = {};
-    bool     attached = false;
+    bool     attached = false;      // the core attached it since its game loaded
+    bool     detached = false;      // ...and took it off again
+    uint64_t clock_rate = 0;
+    retro_link_port_t* bus_port = nullptr;   // the bus's handle
+};
+
+// An entry of a core's port list, kept to give it to a bus made again.
+struct LibretroLinkPortListed
+{
+    uint32_t port = 0;
+    char     protocol_id[LIBRETRO_LINK_PROTOCOL_MAX] = {};
+    uint64_t clock_rate = 0;
+    uint32_t max_ports = 0;
+    uint32_t flags = 0;
+    uint64_t idle_ticks = 0;
 };
 
 struct LibretroLinkConsole
@@ -125,6 +141,9 @@ struct LibretroLinkConsole
     std::chrono::steady_clock::time_point due{};
     bool     in_frame = false;          // between its frame_begin and frame_end
     LibretroLinkPortSeen ports[LIBRETRO_LINK_PORTS_MAX] = {};
+    LibretroLinkPortListed listed[LIBRETRO_LINK_PORTS_MAX] = {};
+    uint32_t listed_count = 0;
+    uint32_t bus_flags = 0;             // its core's (retro_link_interface::flags)
 };
 
 struct LibretroLinkSession;
@@ -185,6 +204,9 @@ struct LibretroLinkSession
     std::atomic<uint64_t>   serial{0};
 
     link_bus* bus = nullptr;            // made by libretro_link_session_create
+    // Each console's number on the bus: its own, until the consoles start over
+    // with the follower first (libretro_link_session_start_over).
+    uint32_t  bus_numbers[LIBRETRO_LINK_CONSOLES] = {};
     // A joined follower (0 = none): the one the direct link pairs with the
     // leader, when it is the only one.
     uint32_t  follower = 0;
@@ -326,3 +348,30 @@ bool libretro_link_session_start_console(LibretroLinkSession* session, uint32_t 
                                          void (*entry)(void* user), void* user);
 void libretro_link_session_stop_console(LibretroLinkSession* session, uint32_t console);
 void libretro_link_session_finish_console(LibretroLinkSession* session, uint32_t console);
+
+// --- The consoles' state together (rollback over two linked consoles) --------
+//
+// For the leader and one follower taking turns, called from the leader's
+// thread between two of its frames: both stand at a frame edge then, and the
+// follower's thread waits for its turn, so its core may be used from here.
+
+// The cable starts over: a bus made afresh, the frames counted from 0 and
+// nothing in flight, with the same cables. Two machines that do it with the
+// same two states in their cores go on alike. follower_first: the follower is
+// console 1 on the bus and runs first each frame, the leader console 2 (a
+// cable may give its first console a part of its own: a Game Boy Advance's
+// clocks the transfers). False (logged) if they don't stand so, or out of memory.
+bool libretro_link_session_start_over(LibretroLinkSession* session, bool follower_first);
+
+// The two stand as said above: the leader runs no frame, the follower is
+// joined and takes turns.
+bool libretro_link_session_at_edge(LibretroLinkSession* session);
+
+// What is on the cable: the bus (link_bus_save) or the direct link, and the
+// frame count. With each core's own state of the same edge it is the whole
+// pair's. The size changes with the messages in flight.
+size_t libretro_link_session_state_size(LibretroLinkSession* session);
+bool libretro_link_session_save_state(LibretroLinkSession* session, uint8_t* data, size_t size, size_t* written);
+// After both cores loaded theirs. False (logged) if it is malformed or
+// another pair's; the cable is as it was then.
+bool libretro_link_session_load_state(LibretroLinkSession* session, const uint8_t* data, size_t size);

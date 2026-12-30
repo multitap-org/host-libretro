@@ -196,6 +196,20 @@ static void direct_park(LibretroLinkSession* session)
     }
 }
 
+// Both stand at a frame's end: what each was last told it may run up to
+// depends on which one ran last, and it decides where the next frame's first
+// messages are taken, so each is left where it stands. The same on every
+// device of a linked rollback, whichever console leads there.
+static void direct_level(LibretroLinkSession* session)
+{
+    LibretroLinkDirect* other = direct_other(&session->direct[0]);
+    if (other != nullptr)
+    {
+        session->direct[0].allow = session->direct[0].now;
+        other->allow = other->now;
+    }
+}
+
 static uint64_t direct_yield(void* link, uint64_t now, uint64_t peer_until)
 {
     LibretroLinkDirect* self = static_cast<LibretroLinkDirect*>(link);
@@ -362,6 +376,20 @@ static LibretroLinkPortSeen* port_seen(LibretroLinkConsole* console, uint32_t po
     return nullptr;
 }
 
+// The cable between the leader's port and a follower's: always from the lower
+// number on the bus, so it goes in the same way on two machines
+// (libretro_link_session_start_over).
+static bool plug(LibretroLinkSession* session, uint32_t leader_port, uint32_t console, uint32_t port)
+{
+    uint32_t leader = session->bus_numbers[0];
+    uint32_t follower = session->bus_numbers[console];
+    if (follower < leader)
+    {
+        return link_bus_cable(session->bus, follower, port, leader, leader_port);
+    }
+    return link_bus_cable(session->bus, leader, leader_port, follower, port);
+}
+
 // A follower joined: each port it attached is cabled to the leader's port
 // of the same number and protocol, so every follower on a protocol shares the
 // leader's bus (up to the ports' max_ports). A cable already in is refused by
@@ -391,7 +419,7 @@ static void cable_matching(LibretroLinkSession* session, uint32_t console)
         {
             continue;
         }
-        if (link_bus_cable(session->bus, 0, ours->port, console, theirs->port))
+        if (plug(session, ours->port, console, theirs->port))
         {
             host_log(LogLevel::info, "Link: cable plugged, console 0 port %u to console %u port %u (%s)",
                      ours->port, console, theirs->port, theirs->protocol_id);
@@ -428,6 +456,14 @@ static bool follower_behind(const LibretroLinkSession* session, uint64_t frame)
     return false;
 }
 
+// The follower taking turns is the bus's first console
+// (libretro_link_session_start_over) and has joined.
+static bool follower_runs_first(const LibretroLinkSession* session)
+{
+    return takes_turns(session) && session->consoles[session->turn_console].joined &&
+           session->bus_numbers[session->turn_console] < session->bus_numbers[0];
+}
+
 // Another follower than `console` is joined (0 = none): the one taking
 // turns and the direct link pair with.
 static uint32_t other_joined(const LibretroLinkSession* session, uint32_t console)
@@ -461,6 +497,19 @@ static bool caller(LibretroLinkSession** session, uint32_t* console)
     return true;
 }
 
+// The console's number on the bus.
+static uint32_t on_bus(const LibretroLinkSession* session, uint32_t console)
+{
+    return session->bus_numbers[console];
+}
+
+// The bus's own handle for the one a core was given (LibretroLinkPortSeen);
+// nullptr stays one, which the bus answers as a port not attached.
+static retro_link_port_t* bus_port(retro_link_port_t* handle)
+{
+    return handle != nullptr ? reinterpret_cast<LibretroLinkPortSeen*>(handle)->bus_port : nullptr;
+}
+
 static retro_link_port_t* RETRO_CALLCONV link_attach(unsigned port, const char* protocol_id, uint64_t clock_rate)
 {
     LibretroLinkSession* session = nullptr;
@@ -471,20 +520,21 @@ static retro_link_port_t* RETRO_CALLCONV link_attach(unsigned port, const char* 
     }
     session_lock(session);
     std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
-    retro_link_port_t* handle = link_bus_attach(session->bus, console, port, protocol_id, clock_rate);
+    LibretroLinkPortSeen* seen = port_seen(&session->consoles[console], port, true);
+    retro_link_port_t* handle =
+        seen != nullptr ? link_bus_attach(session->bus, on_bus(session, console), port, protocol_id, clock_rate) : nullptr;
     if (handle == nullptr)
     {
         host_log(LogLevel::warning, "Link: console %u could not attach port %u (%s)", console, port,
                  protocol_id != nullptr ? protocol_id : "(null)");
         return nullptr;
     }
-    LibretroLinkPortSeen* seen = port_seen(&session->consoles[console], port, true);
-    if (seen != nullptr && protocol_id != nullptr)
-    {
-        seen->port = port;
-        std::snprintf(seen->protocol_id, sizeof(seen->protocol_id), "%s", protocol_id);
-        seen->attached = true;
-    }
+    seen->port = port;
+    std::snprintf(seen->protocol_id, sizeof(seen->protocol_id), "%s", protocol_id);
+    seen->clock_rate = clock_rate;
+    seen->bus_port = handle;
+    seen->attached = true;
+    seen->detached = false;
     host_log(LogLevel::info, "Link: console %u attached port %u (%s, %llu Hz)", console, port,
              protocol_id != nullptr ? protocol_id : "(null)", static_cast<unsigned long long>(clock_rate));
     // The leader's new port takes every joined follower's; a follower's, the leader's.
@@ -496,7 +546,7 @@ static retro_link_port_t* RETRO_CALLCONV link_attach(unsigned port, const char* 
         }
     }
     tell_change(session);
-    return handle;
+    return reinterpret_cast<retro_link_port_t*>(seen);
 }
 
 static void RETRO_CALLCONV link_detach(retro_link_port_t* handle)
@@ -509,7 +559,11 @@ static void RETRO_CALLCONV link_detach(retro_link_port_t* handle)
     }
     session_lock(session);
     std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
-    link_bus_detach(session->bus, console, handle);
+    link_bus_detach(session->bus, on_bus(session, console), bus_port(handle));
+    if (handle != nullptr)
+    {
+        reinterpret_cast<LibretroLinkPortSeen*>(handle)->detached = true;
+    }
     tell_change(session);
 }
 
@@ -527,7 +581,7 @@ static int RETRO_CALLCONV link_peers(retro_link_port_t* handle, unsigned* count)
     }
     session_lock(session);
     std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
-    return link_bus_peers(session->bus, console, handle, count);
+    return link_bus_peers(session->bus, on_bus(session, console), bus_port(handle), count);
 }
 
 static bool RETRO_CALLCONV link_send(retro_link_port_t* handle, uint64_t tick, unsigned to, const void* buf, size_t len)
@@ -541,7 +595,7 @@ static bool RETRO_CALLCONV link_send(retro_link_port_t* handle, uint64_t tick, u
     session_lock(session);
     std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
     session->stats.sends++;
-    bool sent = link_bus_send(session->bus, console, handle, tick, to, buf, len);
+    bool sent = link_bus_send(session->bus, on_bus(session, console), bus_port(handle), tick, to, buf, len);
     tell_change(session);
     return sent;
 }
@@ -560,7 +614,7 @@ static bool RETRO_CALLCONV link_recv(retro_link_port_t* handle, uint64_t* tick, 
     }
     session_lock(session);
     std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
-    return link_bus_recv(session->bus, console, handle, tick, from, buf, len);
+    return link_bus_recv(session->bus, on_bus(session, console), bus_port(handle), tick, from, buf, len);
 }
 
 // The pointer points into the bus's memory for this port's queue, which only
@@ -580,7 +634,7 @@ static const void* RETRO_CALLCONV link_peek(retro_link_port_t* handle, uint64_t*
     }
     session_lock(session);
     std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
-    return link_bus_peek(session->bus, console, handle, tick, from, len);
+    return link_bus_peek(session->bus, on_bus(session, console), bus_port(handle), tick, from, len);
 }
 
 // Publish, then wait until the bus can grant (or is released), then grant.
@@ -588,6 +642,8 @@ static const void* RETRO_CALLCONV link_peek(retro_link_port_t* handle, uint64_t*
 // peer to publish more, never for time to pass.
 static void RETRO_CALLCONV link_advance_multi(retro_link_wait* const* waits, unsigned count)
 {
+    // The bus takes its own handles: the core's are put back at the end.
+    retro_link_port_t* handles[LIBRETRO_LINK_PORTS_MAX] = {};
     LibretroLinkSession* session = nullptr;
     uint32_t console = 0;
     if (!caller(&session, &console))
@@ -603,17 +659,29 @@ static void RETRO_CALLCONV link_advance_multi(retro_link_wait* const* waits, uns
     session_lock(session);
     std::unique_lock<std::mutex> guard(session->lock, std::adopt_lock);
     session->stats.advances++;
-    link_bus_publish(session->bus, console, waits, count);
+    // A core has no more ports than it could attach.
+    count = count > LIBRETRO_LINK_PORTS_MAX ? LIBRETRO_LINK_PORTS_MAX : count;
+    for (unsigned i = 0; i < count; i++)
+    {
+        handles[i] = waits[i]->handle;
+        waits[i]->handle = bus_port(handles[i]);
+    }
+    uint32_t number = on_bus(session, console);
+    link_bus_publish(session->bus, number, waits, count);
     tell_change(session);
-    if (!session->released && !link_bus_grantable(session->bus, console, waits, count))
+    if (!session->released && !link_bus_grantable(session->bus, number, waits, count))
     {
         session->stats.waits++;
-        while (!session->released && !link_bus_grantable(session->bus, console, waits, count))
+        while (!session->released && !link_bus_grantable(session->bus, number, waits, count))
         {
             wait_for_change(session, &guard);
         }
     }
-    link_bus_grant(session->bus, console, waits, count);
+    link_bus_grant(session->bus, number, waits, count);
+    for (unsigned i = 0; i < count; i++)
+    {
+        waits[i]->handle = handles[i];
+    }
 }
 
 static uint64_t RETRO_CALLCONV link_advance(retro_link_port_t* handle, uint64_t local_tick, uint64_t safe_tick,
@@ -671,6 +739,7 @@ bool libretro_link_session_create(LibretroLinkSession* session)
     for (uint32_t i = 0; i < LIBRETRO_LINK_CONSOLES; i++)
     {
         session->consoles[i] = LibretroLinkConsole{};
+        session->bus_numbers[i] = i;
     }
     session->stats = LibretroLinkStats{};
     session->direct_wanted = false;
@@ -700,6 +769,26 @@ void libretro_link_session_destroy(LibretroLinkSession* session)
     session->bus = nullptr;
 }
 
+// The core's port list, for a bus made again (its strings may not outlive the
+// call). A port past the ones kept can't be attached then; no core has them.
+static void keep_port_list(LibretroLinkConsole* console, const retro_link_port_info* const* ports)
+{
+    console->listed_count = 0;
+    for (uint32_t i = 0; ports != nullptr && ports[i] != nullptr && ports[i]->protocol_id != nullptr &&
+                         i < LIBRETRO_LINK_PORTS_MAX; i++)
+    {
+        LibretroLinkPortListed* listed = &console->listed[i];
+        *listed = LibretroLinkPortListed{};
+        listed->port = ports[i]->port;
+        std::snprintf(listed->protocol_id, sizeof(listed->protocol_id), "%s", ports[i]->protocol_id);
+        listed->clock_rate = ports[i]->clock_rate;
+        listed->max_ports = ports[i]->max_ports;
+        listed->flags = ports[i]->flags;
+        listed->idle_ticks = ports[i]->idle_ticks;
+        console->listed_count = i + 1;
+    }
+}
+
 bool libretro_link_session_environment(LibretroLinkSession* session, uint32_t console, retro_link_interface* link)
 {
     if (link == nullptr || link->interface_version == 0 || session->bus == nullptr || console >= LIBRETRO_LINK_CONSOLES)
@@ -708,11 +797,13 @@ bool libretro_link_session_environment(LibretroLinkSession* session, uint32_t co
     }
     session_lock(session);
     std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
-    if (link->ports != nullptr && !link_bus_set_ports(session->bus, console, link->ports))
+    if (link->ports != nullptr && !link_bus_set_ports(session->bus, on_bus(session, console), link->ports))
     {
         host_log(LogLevel::warning, "Link: console %u gave a port list the bus refused", console);
     }
-    link_bus_set_flags(session->bus, console, link->flags);
+    link_bus_set_flags(session->bus, on_bus(session, console), link->flags);
+    session->consoles[console].bus_flags = link->flags;
+    keep_port_list(&session->consoles[console], link->ports);
     session->consoles[console].interface_given = true;
     uint32_t max_consoles = 0;
     for (uint32_t i = 0; link->ports != nullptr && link->ports[i] != nullptr; i++)
@@ -825,15 +916,24 @@ bool libretro_link_session_frame_begin(LibretroLinkSession* session, uint32_t co
     {
         return false;
     }
-    if (self->interface_given)
-    {
-        link_bus_frame_start(session->bus, console);
-    }
     // The direct link's frame: the leader's count, which the follower's
     // frame pairs with.
     session->direct[console].frame = console == 0 ? self->frames_started : self->first_frame;
     self->frames_started++;
     self->in_frame = true;
+    // The follower is the bus's first console: it runs first, up to where it
+    // waits for this one, as the leader does otherwise. The two consoles then
+    // take the same turns whichever of them leads.
+    if (console == 0 && follower_runs_first(session))
+    {
+        guard.unlock();
+        turn_switch(session);
+        guard.lock();
+    }
+    if (self->interface_given)
+    {
+        link_bus_frame_start(session->bus, on_bus(session, console));
+    }
     tell_change(session);
     return true;
 }
@@ -850,7 +950,7 @@ void libretro_link_session_frame_end(LibretroLinkSession* session, uint32_t cons
     self->in_frame = false;
     if (self->interface_given)
     {
-        link_bus_frame_end(session->bus, console);
+        link_bus_frame_end(session->bus, on_bus(session, console));
     }
     if (console != 0)
     {
@@ -876,7 +976,11 @@ void libretro_link_session_frame_end(LibretroLinkSession* session, uint32_t cons
     {
         wait_for_change(session, &guard);
     }
+    direct_level(session);
     link_bus_step_end(session->bus);
+    // The bus's list of what was sent, for a frontend that shows it: nobody
+    // here reads it, and it grew with every message.
+    link_bus_journal_reset(session->bus);
     session->stats.steps++;
     join_asked(session);
     tell_change(session);
@@ -929,7 +1033,7 @@ void libretro_link_session_renumbered(LibretroLinkSession* session, uint32_t con
     std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
     if (session->consoles[console].interface_given)
     {
-        link_bus_renumbered(session->bus, console);
+        link_bus_renumbered(session->bus, on_bus(session, console));
         tell_change(session);
     }
 }
@@ -947,14 +1051,14 @@ void libretro_link_session_console_gone(LibretroLinkSession* session, uint32_t c
     // next follower's cable fits a two-port bus again.
     for (uint32_t i = 0; i < LIBRETRO_LINK_PORTS_MAX; i++)
     {
-        if (self->ports[i].attached && !link_bus_uncable(session->bus, console, self->ports[i].port))
+        if (self->ports[i].attached && !link_bus_uncable(session->bus, on_bus(session, console), self->ports[i].port))
         {
             host_log(LogLevel::debug, "Link: console %u port %u: no cable taken out", console, self->ports[i].port);
         }
     }
     if (self->interface_given)
     {
-        link_bus_console_gone(session->bus, console);
+        link_bus_console_gone(session->bus, on_bus(session, console));
     }
     for (uint32_t i = 0; i < LIBRETRO_LINK_PORTS_MAX; i++)
     {
@@ -1188,4 +1292,304 @@ bool libretro_link_session_direct(LibretroLinkSession* session, uint32_t console
 LibretroLinkRun libretro_link_session_follower_run(const LibretroLinkSession* session)
 {
     return session->direct_wanted ? LibretroLinkRun::turns : LibretroLinkRun::thread;
+}
+
+// ---------------------------------------------------------------------------
+// The consoles' state together (libretro_link_session.h)
+// ---------------------------------------------------------------------------
+
+// Under the lock.
+static bool at_edge(const LibretroLinkSession* session)
+{
+    if (session->bus == nullptr || session->released || !takes_turns(session) || session->turn_done)
+    {
+        return false;
+    }
+    const LibretroLinkConsole* follower = &session->consoles[session->turn_console];
+    return follower->joined && !follower->in_frame && !session->consoles[0].in_frame &&
+           follower->first_frame == session->consoles[0].frames_started;
+}
+
+bool libretro_link_session_at_edge(LibretroLinkSession* session)
+{
+    session_lock(session);
+    std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
+    return at_edge(session);
+}
+
+// Gives `bus` what a console's core gave the old one: its port list, its
+// flags and its attached ports. The new handles go to `handles`, a slot for
+// each of its ports, so the session keeps the old ones if anything fails.
+static bool give_ports(link_bus* bus, uint32_t number, const LibretroLinkConsole* console, retro_link_port_t** handles)
+{
+    if (!console->interface_given)
+    {
+        return true;   // its core uses the direct link, or none
+    }
+    retro_link_port_info infos[LIBRETRO_LINK_PORTS_MAX] = {};
+    const retro_link_port_info* list[LIBRETRO_LINK_PORTS_MAX + 1] = {};
+    for (uint32_t i = 0; i < console->listed_count; i++)
+    {
+        const LibretroLinkPortListed* listed = &console->listed[i];
+        infos[i].port = listed->port;
+        infos[i].protocol_id = listed->protocol_id;
+        infos[i].clock_rate = listed->clock_rate;
+        infos[i].max_ports = listed->max_ports;
+        infos[i].flags = listed->flags;
+        infos[i].idle_ticks = listed->idle_ticks;
+        list[i] = &infos[i];
+    }
+    if (console->listed_count > 0 && !link_bus_set_ports(bus, number, list))
+    {
+        return false;
+    }
+    link_bus_set_flags(bus, number, console->bus_flags);
+    for (uint32_t i = 0; i < LIBRETRO_LINK_PORTS_MAX; i++)
+    {
+        const LibretroLinkPortSeen* seen = &console->ports[i];
+        if (!seen->attached)
+        {
+            continue;
+        }
+        handles[i] = link_bus_attach(bus, number, seen->port, seen->protocol_id, seen->clock_rate);
+        if (handles[i] == nullptr)
+        {
+            return false;
+        }
+        if (seen->detached)
+        {
+            link_bus_detach(bus, number, handles[i]);
+        }
+    }
+    return true;
+}
+
+bool libretro_link_session_start_over(LibretroLinkSession* session, bool follower_first)
+{
+    session_lock(session);
+    std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
+    if (!at_edge(session))
+    {
+        host_log(LogLevel::error, "Link: the consoles can't start over (not two at a frame edge, taking turns)");
+        return false;
+    }
+    uint32_t console = session->turn_console;
+    uint32_t numbers[2] = {follower_first ? 1u : 0u, follower_first ? 0u : 1u};   // the leader's, the follower's
+    LibretroLinkConsole* pair[2] = {&session->consoles[0], &session->consoles[console]};
+    link_bus* bus = link_bus_new(LIBRETRO_LINK_CONSOLES);
+    retro_link_port_t* handles[2][LIBRETRO_LINK_PORTS_MAX] = {};
+    bool ok = bus != nullptr;
+    // The bus's first console first, so its records are made in one order.
+    for (uint32_t number = 0; number < 2 && ok; number++)
+    {
+        uint32_t which = numbers[0] == number ? 0 : 1;
+        ok = give_ports(bus, number, pair[which], handles[which]);
+    }
+    if (!ok)
+    {
+        host_log(LogLevel::error, "Link: the consoles can't start over (the bus refused a port, or no memory)");
+        link_bus_free(bus);
+        return false;
+    }
+    link_bus_free(session->bus);
+    session->bus = bus;
+    // Every other number stays a console's own: nobody else is on the bus.
+    for (uint32_t i = 0; i < LIBRETRO_LINK_CONSOLES; i++)
+    {
+        session->bus_numbers[i] = i;
+    }
+    session->bus_numbers[0] = numbers[0];
+    session->bus_numbers[console] = numbers[1];
+    if (console != 1)
+    {
+        session->bus_numbers[1] = console;   // the number the follower left free
+    }
+    for (uint32_t which = 0; which < 2; which++)
+    {
+        for (uint32_t i = 0; i < LIBRETRO_LINK_PORTS_MAX; i++)
+        {
+            pair[which]->ports[i].bus_port = handles[which][i];
+        }
+        pair[which]->frames_started = 0;
+        pair[which]->first_frame = 0;
+    }
+    direct_fresh_pair(session, console);
+    session->direct[0].now = 0;
+    cable_matching(session, console);
+    link_bus_step_end(session->bus);
+    return true;
+}
+
+// A state, in little endian: STATE_MAGIC, the leader's frame count (64 bits),
+// the bus's size (32 bits) and its blob, then the direct link for each
+// console, the bus's first one first: where it stands and how far it may run
+// (64 bits each), the messages waiting (32 bits) and each one's size (32 bits)
+// and bytes.
+constexpr uint32_t STATE_MAGIC = 0x314B4E4Cu;   // "LNK1"
+constexpr size_t   STATE_HEADER = 4 + 8 + 4;
+constexpr size_t   STATE_DIRECT = 8 + 8 + 4;
+
+static void put_bytes(uint8_t* out, size_t* at, uint64_t value, uint32_t bytes)
+{
+    for (uint32_t i = 0; i < bytes; i++)
+    {
+        out[*at + i] = static_cast<uint8_t>(value >> (8 * i));
+    }
+    *at += bytes;
+}
+
+static uint64_t get_bytes(const uint8_t* data, size_t* at, uint32_t bytes)
+{
+    uint64_t value = 0;
+    for (uint32_t i = 0; i < bytes; i++)
+    {
+        value |= static_cast<uint64_t>(data[*at + i]) << (8 * i);
+    }
+    *at += bytes;
+    return value;
+}
+
+static size_t direct_state_size(const LibretroLinkDirect* direct)
+{
+    size_t size = STATE_DIRECT;
+    for (uint32_t i = 0; i < direct->inbox_count; i++)
+    {
+        size += 4 + direct->inbox[(direct->inbox_first + i) % direct->inbox.size()].size;
+    }
+    return size;
+}
+
+static size_t state_size(const LibretroLinkSession* session)
+{
+    return STATE_HEADER + link_bus_save_size(session->bus) + direct_state_size(&session->direct[0]) +
+           direct_state_size(&session->direct[session->turn_console]);
+}
+
+size_t libretro_link_session_state_size(LibretroLinkSession* session)
+{
+    session_lock(session);
+    std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
+    return at_edge(session) ? state_size(session) : 0;
+}
+
+// The direct link's two ends, the bus's first console first: a state has them
+// in the same order whichever console leads on the device that saved it.
+static void direct_in_order(LibretroLinkSession* session, LibretroLinkDirect* pair[2])
+{
+    uint32_t other = session->turn_console;
+    bool leads = session->bus_numbers[0] < session->bus_numbers[other];
+    pair[leads ? 0 : 1] = &session->direct[0];
+    pair[leads ? 1 : 0] = &session->direct[other];
+}
+
+bool libretro_link_session_save_state(LibretroLinkSession* session, uint8_t* data, size_t size, size_t* written)
+{
+    session_lock(session);
+    std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
+    if (!at_edge(session) || state_size(session) > size)
+    {
+        return false;
+    }
+    size_t at = 0;
+    size_t bus_size = link_bus_save_size(session->bus);
+    put_bytes(data, &at, STATE_MAGIC, 4);
+    put_bytes(data, &at, session->consoles[0].frames_started, 8);
+    put_bytes(data, &at, bus_size, 4);
+    if (!link_bus_save(session->bus, data + at, bus_size))
+    {
+        return false;
+    }
+    at += bus_size;
+    LibretroLinkDirect* pair[2] = {};
+    direct_in_order(session, pair);
+    for (uint32_t which = 0; which < 2; which++)
+    {
+        const LibretroLinkDirect* direct = pair[which];
+        put_bytes(data, &at, direct->now, 8);
+        put_bytes(data, &at, direct->allow, 8);
+        put_bytes(data, &at, direct->inbox_count, 4);
+        for (uint32_t i = 0; i < direct->inbox_count; i++)
+        {
+            const LibretroLinkMessage* message = &direct->inbox[(direct->inbox_first + i) % direct->inbox.size()];
+            put_bytes(data, &at, message->size, 4);
+            std::memcpy(data + at, message->bytes, message->size);
+            at += message->size;
+        }
+    }
+    *written = at;
+    return true;
+}
+
+// One console's direct link in a state, read into `direct`, or only checked
+// (`direct` nullptr, `room` the messages it can hold).
+static bool read_direct(const uint8_t* data, size_t size, size_t* at, size_t room, LibretroLinkDirect* direct)
+{
+    if (size - *at < STATE_DIRECT)
+    {
+        return false;
+    }
+    uint64_t now = get_bytes(data, at, 8);
+    uint64_t allow = get_bytes(data, at, 8);
+    uint32_t count = static_cast<uint32_t>(get_bytes(data, at, 4));
+    if (count > room)
+    {
+        return false;
+    }
+    if (direct != nullptr)
+    {
+        direct->now = now;
+        direct->allow = allow;
+        direct->inbox_first = 0;
+        direct->inbox_count = count;
+    }
+    for (uint32_t i = 0; i < count; i++)
+    {
+        if (size - *at < 4)
+        {
+            return false;
+        }
+        size_t bytes = static_cast<size_t>(get_bytes(data, at, 4));
+        if (bytes > RETRO_LINK_MAX_PAYLOAD || bytes > size - *at)
+        {
+            return false;
+        }
+        if (direct != nullptr)
+        {
+            direct->inbox[i].size = static_cast<uint32_t>(bytes);
+            std::memcpy(direct->inbox[i].bytes, data + *at, bytes);
+        }
+        *at += bytes;
+    }
+    return true;
+}
+
+bool libretro_link_session_load_state(LibretroLinkSession* session, const uint8_t* data, size_t size)
+{
+    session_lock(session);
+    std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
+    size_t at = 0;
+    if (!at_edge(session) || size < STATE_HEADER || get_bytes(data, &at, 4) != STATE_MAGIC)
+    {
+        host_log(LogLevel::error, "Link: a state of the cable not loaded (%zu bytes)", size);
+        return false;
+    }
+    uint64_t frame = get_bytes(data, &at, 8);
+    size_t bus_size = static_cast<size_t>(get_bytes(data, &at, 4));
+    size_t direct_at = at + bus_size;
+    LibretroLinkDirect* pair[2] = {};
+    direct_in_order(session, pair);
+    // Everything is checked before anything changes; the bus checks its own.
+    size_t check = direct_at;
+    if (bus_size > size - at || !read_direct(data, size, &check, pair[0]->inbox.size(), nullptr) ||
+        !read_direct(data, size, &check, pair[1]->inbox.size(), nullptr) || check != size ||
+        !link_bus_load(session->bus, data + at, bus_size))
+    {
+        host_log(LogLevel::error, "Link: a state of the cable is malformed or another pair's (%zu bytes)", size);
+        return false;
+    }
+    read_direct(data, size, &direct_at, pair[0]->inbox.size(), pair[0]);
+    read_direct(data, size, &direct_at, pair[1]->inbox.size(), pair[1]);
+    session->consoles[0].frames_started = frame;
+    session->consoles[session->turn_console].first_frame = frame;
+    return true;
 }

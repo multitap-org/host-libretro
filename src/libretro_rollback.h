@@ -1,8 +1,12 @@
 #pragma once
 
-// Rollback netplay's engine, on one LibretroHost (Andrés, 2026-11-21: rollback
-// lives in host-libretro). No sockets: the frontend carries the inputs between
+// Rollback netplay's engine (Andrés, 2026-11-21: rollback lives in
+// host-libretro). No sockets: the frontend carries the inputs between
 // machines and feeds them here; this decides what the core runs.
+//
+// What it moves is a RollbackGame: a few functions that save, load and run it.
+// One core (libretro_rollback_create) or two consoles joined by a cable
+// (libretro_link_pair.h).
 //
 // Each frame runs with every player's input for that frame. A player whose
 // input hasn't arrived yet is predicted to hold what they last held (the
@@ -32,9 +36,9 @@
 // joining, or a desync repaired) begins at the state the core is in; the
 // snapshot functions carry that state to another machine.
 //
-// The states are allocated once, at create (the core's state size then): a
-// core whose state grows later fails the next save (logged), and the
-// frontend falls back. Nothing is allocated per frame.
+// The states are allocated once, at create (what RollbackGame::state_room says
+// then): a core whose state grows later fails the next save (logged), and
+// the frontend falls back. Nothing is allocated per frame.
 
 #include <cstddef>
 #include <cstdint>
@@ -76,16 +80,35 @@ struct RollbackStats
     uint64_t stalls = 0;           // advances refused: a player too far behind
 };
 
+// What the engine moves. Each function gets `user`; one that fails logs why.
+struct RollbackGame
+{
+    void* user = nullptr;
+    // The most bytes a state may take while it plays; 0: it can't save them.
+    size_t (*state_room)(void* user) = nullptr;
+    // The game as it is, in `data` (room for `room` bytes): how many it took.
+    bool (*save)(void* user, uint8_t* data, size_t room, size_t* written) = nullptr;
+    bool (*load)(void* user, const uint8_t* data, size_t size) = nullptr;
+    // One frame with each player's input, its events included.
+    bool (*run)(void* user, const RollbackInput* inputs, uint32_t players) = nullptr;
+    // The RAM as it is, hashed (libretro_rollback_hash); false if it shows none.
+    bool (*hash_ram)(void* user, uint64_t* hash) = nullptr;
+    // It is played by the engine from now on, or no more.
+    void (*set_played)(void* user, bool played) = nullptr;
+    // The frames that come are replayed ones: no picture, no sound.
+    void (*set_hidden)(void* user, bool hidden) = nullptr;
+};
+
 struct LibretroRollback
 {
-    LibretroHost*  host = nullptr;
+    RollbackGame   game;
     RollbackConfig config;
     uint32_t       frame = 0;      // the next frame to run
 
     // The state at the start of frame f lives in states[f % state_count], for
     // the frames that ran on a guess (the others are never gone back to).
     std::vector<uint8_t> states[ROLLBACK_MAX_DEPTH + 1];
-    size_t         state_bytes[ROLLBACK_MAX_DEPTH + 1] = {};   // what the core wrote there
+    size_t         state_bytes[ROLLBACK_MAX_DEPTH + 1] = {};   // what the game wrote there
     uint32_t       state_frame[ROLLBACK_MAX_DEPTH + 1] = {};
     uint32_t       state_count = 0;   // the depth at create + 1; 0 = no states
     size_t         state_size = 0;
@@ -128,6 +151,8 @@ RollbackSupport libretro_rollback_support(LibretroHost* host);
 // config is out of range, no game runs, or the core can't save states and
 // depth isn't 0.
 bool libretro_rollback_create(LibretroRollback* rollback, LibretroHost* host, const RollbackConfig* config);
+// The same over any game; what `game` points to must outlive the engine.
+bool libretro_rollback_create_game(LibretroRollback* rollback, const RollbackGame* game, const RollbackConfig* config);
 void libretro_rollback_destroy(LibretroRollback* rollback);
 
 // Begins again at the state the core is in now, as frame 0: every input and
@@ -193,6 +218,8 @@ bool libretro_rollback_take_hash(LibretroRollback* rollback, uint32_t* frame, ui
 
 // The desync check's hash (FNV-1a 64's steps, over 8 bytes at a time).
 uint64_t libretro_rollback_hash(const uint8_t* data, size_t size);
+// The same, going on from the hash of what came before.
+uint64_t libretro_rollback_hash_more(uint64_t hash, const uint8_t* data, size_t size);
 
 // --- Time sync --------------------------------------------------------------
 //

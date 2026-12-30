@@ -241,6 +241,20 @@ bool libretro_host_unserialize(LibretroHost* host, const uint8_t* state, size_t 
     return unserialize_into_core(host, state, size);
 }
 
+bool libretro_host_unserialize_linked(LibretroHost* host, const uint8_t* state, size_t size)
+{
+    if (!host->game_loaded || size == 0)
+    {
+        return false;
+    }
+    // The bus isn't told the console's ticks jumped (renumbered): its own
+    // state, loaded right after, has where they stand.
+    libretro_host_enter(host);
+    bool ok = host->core.retro_unserialize(state, size);
+    libretro_host_leave(host);
+    return ok;
+}
+
 bool libretro_host_load_state_memory(LibretroHost* host, const uint8_t* state, size_t size)
 {
     if (!libretro_host_unserialize(host, state, size))
