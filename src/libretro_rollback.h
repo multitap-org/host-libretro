@@ -168,6 +168,9 @@ bool libretro_rollback_snapshot(LibretroHost* host, std::vector<uint8_t>* out);
 // checked against the data and the core. False (logged) if it is malformed or
 // the core refused it.
 bool libretro_rollback_load_snapshot(LibretroHost* host, const uint8_t* data, size_t size);
+// The same for a console of a pair (libretro_link_pair.h), whose peer is loaded
+// too before either goes on: libretro_link_pair_start after both.
+bool libretro_rollback_load_snapshot_linked(LibretroHost* host, const uint8_t* data, size_t size);
 
 // Only a core's save RAM and clock, for a snapshot of more than one core: a
 // size (32 bits, little endian) and the bytes of each, added to `out`, and put

@@ -72,7 +72,8 @@ bool libretro_link_pair_load(LibretroLinkPair* pair, const uint8_t* data, size_t
 // Allocates: not for every frame.
 bool libretro_link_pair_snapshot(LibretroLinkPair* pair, std::vector<uint8_t>* out);
 // Puts one from another device in: every size in it is checked. The two must
-// have settled. False (logged) if it is malformed or a core refused it.
+// have settled and started (libretro_link_pair_start puts player 1 first on the
+// cable here too). False (logged) if it is malformed or a core refused it.
 bool libretro_link_pair_load_snapshot(LibretroLinkPair* pair, const uint8_t* data, size_t size);
 
 // One frame of both, each with its player's input on its port 1. A RESET

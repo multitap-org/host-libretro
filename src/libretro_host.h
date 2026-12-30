@@ -470,8 +470,8 @@ bool libretro_host_serialize(LibretroHost* host, std::vector<uint8_t>* state);
 bool libretro_host_serialize_to(LibretroHost* host, uint8_t* data, size_t size);
 
 bool libretro_host_unserialize(LibretroHost* host, const uint8_t* state, size_t size);   // false while linked
-// The same for a linked console, whose peer goes back with it: only from
-// libretro_link_pair.cpp, which loads both and what is on their cable.
+// The same for a linked console, whose peer goes back with it: only for the two
+// of a pair (libretro_link_pair.h, libretro_rollback_load_snapshot_linked).
 bool libretro_host_unserialize_linked(LibretroHost* host, const uint8_t* state, size_t size);
 
 // A savestate the frontend kept in memory loaded as the player's own load

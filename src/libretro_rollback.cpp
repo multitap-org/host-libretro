@@ -339,7 +339,7 @@ static void load_memory(LibretroHost* host, unsigned id, const uint8_t* data, si
     std::memcpy(memory, data, size);
 }
 
-bool libretro_rollback_load_snapshot(LibretroHost* host, const uint8_t* data, size_t size)
+static bool load_snapshot(LibretroHost* host, const uint8_t* data, size_t size, bool linked)
 {
     if (!host->game_loaded || size < SNAPSHOT_HEADER)
     {
@@ -368,12 +368,24 @@ bool libretro_rollback_load_snapshot(LibretroHost* host, const uint8_t* data, si
         }
         at += sizes[part];
     }
-    if (!libretro_host_unserialize(host, data + at, sizes[SNAPSHOT_PARTS - 1]))
+    size_t state_size = sizes[SNAPSHOT_PARTS - 1];
+    if (linked ? !libretro_host_unserialize_linked(host, data + at, state_size)
+               : !libretro_host_unserialize(host, data + at, state_size))
     {
-        host_log(LogLevel::error, "Rollback: the core refused the state received (%zu bytes)", sizes[SNAPSHOT_PARTS - 1]);
+        host_log(LogLevel::error, "Rollback: the core refused the state received (%zu bytes)", state_size);
         return false;
     }
     return true;
+}
+
+bool libretro_rollback_load_snapshot(LibretroHost* host, const uint8_t* data, size_t size)
+{
+    return load_snapshot(host, data, size, false);
+}
+
+bool libretro_rollback_load_snapshot_linked(LibretroHost* host, const uint8_t* data, size_t size)
+{
+    return load_snapshot(host, data, size, true);
 }
 
 void libretro_rollback_add_memory(LibretroHost* host, std::vector<uint8_t>* out)
