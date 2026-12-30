@@ -24,6 +24,34 @@ set_tests_properties(host_libretro_rollback PROPERTIES
     PASS_REGULAR_EXPRESSION "rollback: all checks passed"
     FAIL_REGULAR_EXPRESSION "FAIL|${TEST_CORE_ERRORS}")
 
+# Two linked consoles moved by that engine, on two machines: over the link bus
+# and over the direct link. Each ends with one hash, whatever the processor.
+foreach(kind bus direct)
+    set(name test_link_core_${kind})
+    add_library(${name} MODULE tests/test_link_core.cpp)
+    target_link_libraries(${name} PRIVATE libretro_api)
+    target_include_directories(${name} PRIVATE src)
+    target_include_directories(${name} SYSTEM PRIVATE src/link)   # libretro_link.h, upstream's
+    set_target_properties(${name} PROPERTIES PREFIX "" OUTPUT_NAME "${name}_libretro")
+    multitap_set_project_flags(${name})
+endforeach()
+target_compile_definitions(test_link_core_direct PRIVATE TEST_LINK_DIRECT=1)
+set(LINK_PAIR_END_bus    c31ba91da32d36fe)
+set(LINK_PAIR_END_direct 53175a8764054382)
+
+add_executable(host_libretro_link_pair_test tests/link_pair_test.cpp)
+target_link_libraries(host_libretro_link_pair_test PRIVATE host_test host_libretro)
+multitap_set_project_flags(host_libretro_link_pair_test)
+foreach(kind bus direct)
+    add_test(NAME host_libretro_link_pair_${kind}
+             COMMAND host_libretro_link_pair_test $<TARGET_FILE:test_link_core_${kind}>
+                     "${CMAKE_CURRENT_BINARY_DIR}/link_pair_${kind}" ${LINK_PAIR_END_${kind}})
+    set_tests_properties(host_libretro_link_pair_${kind} PROPERTIES
+        PASS_REGULAR_EXPRESSION "link pair: all checks passed"
+        FAIL_REGULAR_EXPRESSION "FAIL|${TEST_CORE_ERRORS}"
+        TIMEOUT 120)
+endforeach()
+
 # The callbacks' own-thread log (once, not per sample) and a long text answer's
 # cut at a UTF-8 character. POSIX only (stderr is redirected with dup2).
 if(NOT WIN32)
