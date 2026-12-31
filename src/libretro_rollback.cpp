@@ -318,6 +318,7 @@ bool libretro_rollback_snapshot(LibretroHost* host, std::vector<uint8_t>* out)
     if (!libretro_host_serialize_to(host, out->data() + at, state_size))
     {
         host_log(LogLevel::error, "Rollback: the core couldn't save the state to send");
+        out->clear();   // half a snapshot is none
         return false;
     }
     return true;
