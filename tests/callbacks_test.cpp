@@ -16,6 +16,7 @@
 #include "host_log.h"
 #include "libretro_host.h"
 #include "libretro_host_internal.h"
+#include "libretro_link_session.h"
 #include "test_check.h"
 
 static LibretroHostEvent g_event = LibretroHostEvent::reset;
@@ -161,6 +162,20 @@ int main(int argc, char** argv)
     libretro_host_run_frame(host);
     libretro_host_run_frame(host);
     check(!libretro_host_reads_mouse(host), "not read any more: it has none");
+
+    // The core changes its speed while it runs: its console's own clock follows.
+    LibretroLinkSession* session = new LibretroLinkSession{};
+    host->link = session;
+    host->link_console = 1;
+    retro_system_av_info av_info = host->av_info;
+    av_info.timing.fps = 50.0;
+    libretro_host_enter(host);
+    check(libretro_host_environment_callback(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &av_info), "a new speed taken");
+    libretro_host_leave(host);
+    check(session->consoles[1].frame_ns == 20000000, "a console's clock follows its core's new speed");
+    host->link = nullptr;
+    host->link_console = 0;
+    delete session;
 
     libretro_host_unload_core(host);
     delete host;

@@ -291,7 +291,8 @@ struct LibretroLinkLeaderInfo
 LibretroLinkLeaderInfo libretro_link_session_leader_info(LibretroLinkSession* session);
 
 // A console's core runs at `fps` (its game's timing): at free pace a
-// follower runs a frame each 1/fps. The host calls it when a game loads.
+// follower runs a frame each 1/fps. The host calls it when a game loads and
+// when its core changes its speed (SET_SYSTEM_AV_INFO).
 void libretro_link_session_set_fps(LibretroLinkSession* session, uint32_t console, double fps);
 
 // The leader's core said the game tried the cable with nobody on it

@@ -41,6 +41,10 @@ void libretro_host_reset(LibretroHost* host)
     {
         libretro_link_session_renumbered(host->link, host->link_console);
     }
+    if (host->rolls_back)
+    {
+        return;   // a frame that runs again resets again: the rollback says it once, as it takes the input
+    }
     host_log(LogLevel::info, "Reset");
     libretro_host_tell_event(host, LibretroHostEvent::reset, nullptr, 0);
 }

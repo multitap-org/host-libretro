@@ -471,6 +471,10 @@ bool libretro_rollback_add_input(LibretroRollback* rollback, uint32_t player, ui
     uint32_t slot = input_slot(frame);
     rollback->confirmed[slot][player] = *input;
     rollback->confirmed_until[player] = frame + 1;
+    if ((input->events & ROLLBACK_EVENT_RESET) != 0)
+    {
+        host_log(LogLevel::info, "Reset (player %u, frame %u)", player + 1, frame);
+    }
     if (frame < rollback->frame && !same_input(&rollback->used[slot][player], input))
     {
         mark_wrong(rollback, frame);

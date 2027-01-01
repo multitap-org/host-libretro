@@ -409,8 +409,14 @@ static EnvironmentResult handle_command(LibretroHost* host, uint32_t command, vo
             {
                 return null_data(note, note_size);
             }
+            double fps = host->av_info.timing.fps;
             host->av_info = *static_cast<const retro_system_av_info*>(data);
             libretro_av_info_sanitize(&host->av_info);
+            if (host->av_info.timing.fps != fps)
+            {
+                // A console at free pace keeps its own clock: the new speed's.
+                libretro_link_session_set_fps(host->link, host->link_console, host->av_info.timing.fps);
+            }
             std::snprintf(note, note_size, "%ux%u @ %.3f fps", host->av_info.geometry.base_width,
                           host->av_info.geometry.base_height, host->av_info.timing.fps);
             return EnvironmentResult::handled;
