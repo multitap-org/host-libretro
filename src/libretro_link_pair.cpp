@@ -264,12 +264,19 @@ static bool game_hash_ram(void* user, uint64_t* hash)
 }
 
 // The console this device doesn't play is never drawn: nobody sees it.
-static void game_set_hidden(void* user, bool hidden)
+static void game_set_output(void* user, RollbackOutput output)
 {
     LibretroLinkPair* pair = static_cast<LibretroLinkPair*>(user);
     for (uint32_t i = 0; i < LIBRETRO_LINK_PAIR_CONSOLES; i++)
     {
-        libretro_host_set_hidden(pair->consoles[i], hidden || i != pair->shown);
+        if (i == pair->shown)
+        {
+            libretro_rollback_host_output(pair->consoles[i], output);
+        }
+        else
+        {
+            libretro_host_set_hidden(pair->consoles[i], true);
+        }
     }
 }
 
@@ -296,6 +303,6 @@ RollbackGame libretro_link_pair_game(LibretroLinkPair* pair)
     game.run = game_run;
     game.hash_ram = game_hash_ram;
     game.set_played = game_set_played;
-    game.set_hidden = game_set_hidden;
+    game.set_output = game_set_output;
     return game;
 }

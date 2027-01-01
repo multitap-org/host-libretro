@@ -68,12 +68,21 @@ typedef void (*LibretroHostEventListener)(void* userdata, LibretroHostEvent even
 struct LibretroHostStats
 {
     uint64_t frames_run          = 0;   // retro_run calls
-    uint64_t video_frames        = 0;   // video_refresh with a new image
+    uint64_t video_frames        = 0;   // video_refresh with a new image (neither counts hidden frames)
     uint64_t video_duplicates    = 0;   // video_refresh with NULL
     uint64_t video_errors        = 0;   // frames we couldn't store (bad format, HW frame, no memory)
     uint64_t audio_frames        = 0;   // stereo frames received (both audio callbacks)
     uint64_t audio_errors        = 0;   // audio callbacks whose samples we couldn't store (no memory)
     uint64_t input_polls         = 0;
+};
+
+// The picture of a hidden frame (libretro_host_set_hidden_again).
+enum class LibretroHiddenPicture
+{
+    dropped,   // nobody sees it, nor means it later
+    kept,      // the core is told not to draw; one it sends anyway is kept. Only a copy: that core
+               // has drawn it already, and one that does as told sends none
+    drawn,     // the core is told to draw, and it is kept
 };
 
 // Directories we hand to the core. Empty string = "not defined".
@@ -301,6 +310,7 @@ struct LibretroHost
     LibretroHostEventListener event_listener = nullptr;  // libretro_host_set_event_listener
     void*                     event_userdata = nullptr;
     bool                    hidden = false;             // libretro_host_set_hidden: no video, no audio
+    LibretroHiddenPicture   hidden_picture = LibretroHiddenPicture::dropped;   // while hidden
     // The game that runs is another device's (rollback netplay's guest loaded
     // the host's state): libretro_host_save_memory writes nothing over this
     // device's own saves. Set by the frontend; off again when the game is unloaded.
@@ -379,9 +389,11 @@ bool libretro_host_set_port_device(LibretroHost* host, unsigned port, unsigned d
 void libretro_host_set_fast_forward(LibretroHost* host, bool fast_forwarding);
 
 // Frames run while hidden make no picture and no sound (GET_AUDIO_VIDEO_ENABLE
-// answers 0; what the core sends anyway is dropped): the frames a rollback
-// or run-ahead runs again before the one shown.
+// answers 0; what the core sends anyway is dropped): frames nobody sees.
 void libretro_host_set_hidden(LibretroHost* host, bool hidden);
+// Hidden too, but the frames are ones a rollback runs again before one that is
+// shown: no sound, and `picture` says what comes of the picture.
+void libretro_host_set_hidden_again(LibretroHost* host, LibretroHiddenPicture picture);
 
 // What GET_SAVESTATE_CONTEXT answers (NORMAL, RUNAHEAD_SAME_INSTANCE,
 // ROLLBACK_NETPLAY).

@@ -422,16 +422,19 @@ static bool goes_back(Machine* machine, const std::vector<uint8_t>* solo, const 
         uint32_t from = frame + 1 - depth;
         uint32_t back = from % (BACK_MAX + 1);
         std::chrono::steady_clock::time_point all = std::chrono::steady_clock::now();
-        game.set_hidden(game.user, hidden);
         ok = game.load(game.user, states[back].data(), sizes[back]);
         load_ms += ms_since(all);
         loads++;
         for (uint32_t again = from; again <= frame && ok; again++)
         {
             uint32_t kept = again % (BACK_MAX + 1);
+            if (hidden)
+            {
+                game.set_output(game.user, again == frame ? RollbackOutput::replayed_last : RollbackOutput::replayed);
+            }
             ok = game.save(game.user, states[kept].data(), room, &sizes[kept]) && run_at(machine, again);
         }
-        game.set_hidden(game.user, false);
+        game.set_output(game.user, RollbackOutput::shown);
         double took = ms_since(all);
         worst_ms = depth == BACK_MAX && took > worst_ms ? took : worst_ms;
         compare(&compared, frame, hash_of(machine), (*reference)[frame]);

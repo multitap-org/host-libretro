@@ -369,8 +369,8 @@ bool libretro_link_session_at_edge(LibretroLinkSession* session);
 
 // What is on the cable: the bus (link_bus_save) or the direct link, and the
 // frame count. With each core's own state of the same edge it is the whole
-// pair's. The size changes with the messages in flight.
-size_t libretro_link_session_state_size(LibretroLinkSession* session);
+// pair's. The size changes with the messages in flight: false if `size` bytes
+// aren't enough for it, or if they don't stand at an edge.
 bool libretro_link_session_save_state(LibretroLinkSession* session, uint8_t* data, size_t size, size_t* written);
 // After both cores loaded theirs. False (logged) if it is malformed or
 // another pair's; the cable is as it was then.

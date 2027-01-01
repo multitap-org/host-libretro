@@ -109,27 +109,19 @@ bool libretro_host_peek_core(const char* core_path, LibretroCoreInfo* info)
         delete host;
         return false;
     }
-    // The same library loaded twice is one library: its retro_set_environment
-    // would run again on the live core. Checked by the OS, so a symlink or
-    // "dir//core.so" can't slip past.
-    if (dynamic_library_is_loaded(host->core_path))
-    {
-        copy_text(info->error, sizeof(info->error), "already loaded (running?): not peeked");
-        info->already_loaded = true;
-        info->error_code = LibretroCoreError::already_loaded;
-        delete host;
-        return false;
-    }
+    // Asked before we open it. With no host using it, it is one that stayed.
+    bool was_loaded = dynamic_library_is_loaded(host->core_path);
     unsigned api_version = 0;
     info->error_code = libretro_host_open_core(host, &api_version);
     info->api_version = api_version;
+    info->maybe_old = was_loaded;
     switch (info->error_code)
     {
     case LibretroCoreError::none:
         break;
     case LibretroCoreError::already_loaded:
-        // A host that opened it between the check above and our open (a load
-        // on another thread): the same refusal.
+        // The same library loaded twice is one library: its
+        // retro_set_environment would run again on the live core.
         copy_text(info->error, sizeof(info->error), "already loaded (running?): not peeked");
         info->already_loaded = true;
         break;
@@ -154,6 +146,7 @@ bool libretro_host_peek_core(const char* core_path, LibretroCoreInfo* info)
 
     // Copied now: these strings belong to the core and go away when it's unloaded.
     libretro_host_core_info(host, info);
+    info->maybe_old = was_loaded;
 
     // retro_init never ran, so this only frees the options and closes the library.
     libretro_host_unload_core(host);

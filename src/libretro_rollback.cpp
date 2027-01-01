@@ -18,23 +18,12 @@ static uint32_t input_slot(uint32_t frame)
     return frame % ROLLBACK_INPUT_RING;
 }
 
-// Every frame below this one can't change for that player. One who left and
-// whose last inputs are all here is never waited for again.
-static uint32_t player_confirmed_until(const LibretroRollback* rollback, uint32_t player)
-{
-    if (rollback->dropped[player] && rollback->confirmed_until[player] >= rollback->dropped_from[player])
-    {
-        return UINT32_MAX;
-    }
-    return rollback->confirmed_until[player];
-}
-
 static uint32_t oldest_unconfirmed(const LibretroRollback* rollback)
 {
     uint32_t oldest = UINT32_MAX;
     for (uint32_t p = 0; p < rollback->config.players; p++)
     {
-        uint32_t until = player_confirmed_until(rollback, p);
+        uint32_t until = rollback->confirmed_until[p];
         if (until < oldest)
         {
             oldest = until;
@@ -96,6 +85,22 @@ RollbackSupport libretro_rollback_support(LibretroHost* host)
         return RollbackSupport::state_unsendable;
     }
     return RollbackSupport::rollback;
+}
+
+void libretro_rollback_host_output(LibretroHost* host, RollbackOutput output)
+{
+    switch (output)
+    {
+    case RollbackOutput::shown:
+        libretro_host_set_hidden(host, false);
+        break;
+    case RollbackOutput::replayed:
+        libretro_host_set_hidden_again(host, LibretroHiddenPicture::kept);
+        break;
+    case RollbackOutput::replayed_last:
+        libretro_host_set_hidden_again(host, LibretroHiddenPicture::drawn);
+        break;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -163,16 +168,17 @@ static void core_set_played(void* user, bool played)
     host->rolls_back = played;
 }
 
-static void core_set_hidden(void* user, bool hidden)
+static void core_set_output(void* user, RollbackOutput output)
 {
-    libretro_host_set_hidden(static_cast<LibretroHost*>(user), hidden);
+    libretro_rollback_host_output(static_cast<LibretroHost*>(user), output);
 }
 
 // ---------------------------------------------------------------------------
-// Create, restart, destroy
+// Create, destroy
 // ---------------------------------------------------------------------------
 
-void libretro_rollback_restart(LibretroRollback* rollback)
+// Frame 0 at the state the core is in: no input and no state yet.
+static void start_over(LibretroRollback* rollback)
 {
     rollback->frame = 0;
     for (uint32_t i = 0; i <= ROLLBACK_MAX_DEPTH; i++)
@@ -182,8 +188,6 @@ void libretro_rollback_restart(LibretroRollback* rollback)
     for (uint32_t p = 0; p < ROLLBACK_MAX_PLAYERS; p++)
     {
         rollback->confirmed_until[p] = 0;
-        rollback->dropped[p] = false;
-        rollback->dropped_from[p] = 0;
     }
     rollback->wrong = false;
     rollback->wrong_from = 0;
@@ -206,7 +210,7 @@ bool libretro_rollback_create(LibretroRollback* rollback, LibretroHost* host, co
     game.run = core_run;
     game.hash_ram = core_hash_ram;
     game.set_played = core_set_played;
-    game.set_hidden = core_set_hidden;
+    game.set_output = core_set_output;
     return libretro_rollback_create_game(rollback, &game, config);
 }
 
@@ -237,7 +241,7 @@ bool libretro_rollback_create_game(LibretroRollback* rollback, const RollbackGam
     }
     rollback->hash_buffer.assign(size, 0);
     rollback->stats = RollbackStats{};
-    libretro_rollback_restart(rollback);
+    start_over(rollback);
     game->set_played(game->user, true);
     host_log(LogLevel::info, "Rollback: %u players, depth %u, state %zu bytes%s", config->players, config->depth, size,
              config->replay_video ? ", replays drawn" : "");
@@ -248,7 +252,7 @@ void libretro_rollback_destroy(LibretroRollback* rollback)
 {
     if (rollback->game.user != nullptr)
     {
-        rollback->game.set_hidden(rollback->game.user, false);
+        rollback->game.set_output(rollback->game.user, RollbackOutput::shown);
         rollback->game.set_played(rollback->game.user, false);
     }
     for (uint32_t i = 0; i <= ROLLBACK_MAX_DEPTH; i++)
@@ -452,10 +456,6 @@ bool libretro_rollback_add_input(LibretroRollback* rollback, uint32_t player, ui
     {
         return false;   // a gap: the frames before it come first
     }
-    if (rollback->dropped[player] && frame >= rollback->dropped_from[player])
-    {
-        return true;   // they left before this one
-    }
     // The ring holds the frames still needed: from the oldest one a rollback
     // may go back to.
     uint32_t keep_from = rollback->frame > ROLLBACK_MAX_DEPTH ? rollback->frame - ROLLBACK_MAX_DEPTH : 0;
@@ -494,10 +494,9 @@ bool libretro_rollback_add_local_input(LibretroRollback* rollback, uint32_t play
         {
             filled.events = 0;   // once: an event isn't something held
         }
-        if (!libretro_rollback_add_input(rollback, player, frame, &filled) ||
-            rollback->confirmed_until[player] == frame)
+        if (!libretro_rollback_add_input(rollback, player, frame, &filled))
         {
-            return false;   // no room, or that player left
+            return false;   // no room
         }
         taken = true;
     }
@@ -515,37 +514,12 @@ bool libretro_rollback_input(const LibretroRollback* rollback, uint32_t player, 
     return true;
 }
 
-bool libretro_rollback_drop_player(LibretroRollback* rollback, uint32_t player, uint32_t from)
-{
-    if (player >= rollback->config.players || from < rollback->confirmed_until[player])
-    {
-        return false;
-    }
-    rollback->dropped[player] = true;
-    rollback->dropped_from[player] = from;
-    // What ran since on a guess that wasn't "nothing pressed" is replayed.
-    RollbackInput nothing;
-    for (uint32_t frame = from; frame < rollback->frame; frame++)
-    {
-        if (!same_input(&rollback->used[input_slot(frame)][player], &nothing))
-        {
-            mark_wrong(rollback, frame);
-            break;
-        }
-    }
-    return true;
-}
-
 // The input `frame` runs with for that player: the confirmed one, or the last
 // confirmed one again.
 static RollbackInput player_input(const LibretroRollback* rollback, uint32_t player, uint32_t frame)
 {
     RollbackInput input;
     uint32_t until = rollback->confirmed_until[player];
-    if (rollback->dropped[player] && frame >= rollback->dropped_from[player])
-    {
-        return input;
-    }
     if (frame < until)
     {
         return rollback->confirmed[input_slot(frame)][player];
@@ -565,7 +539,7 @@ static RollbackInput player_input(const LibretroRollback* rollback, uint32_t pla
 bool libretro_rollback_can_advance(const LibretroRollback* rollback)
 {
     uint32_t oldest = oldest_unconfirmed(rollback);
-    // Written as a difference: `oldest` may be the largest number.
+    // `oldest` may be past the frame: every pad waits its delay.
     return rollback->frame < oldest || rollback->frame - oldest < rollback->config.depth;
 }
 
@@ -656,7 +630,6 @@ bool libretro_rollback_correct(LibretroRollback* rollback)
     {
         return true;
     }
-    rollback->wrong = false;
     uint32_t from = rollback->wrong_from;
     uint32_t slot = rollback->state_count > 0 ? state_slot(rollback, from) : 0;
     if (rollback->state_count == 0 || rollback->state_frame[slot] != from ||
@@ -672,31 +645,39 @@ bool libretro_rollback_correct(LibretroRollback* rollback)
     {
         rollback->stats.deepest = back;
     }
-    rollback->game.set_hidden(rollback->game.user, !rollback->config.replay_video);
     bool ok = true;
     for (uint32_t frame = from; frame < rollback->frame && ok; frame++)
     {
+        if (!rollback->config.replay_video)
+        {
+            bool last = frame + 1 == rollback->frame;
+            rollback->game.set_output(rollback->game.user, last ? RollbackOutput::replayed_last : RollbackOutput::replayed);
+        }
         // The replayed timeline replaces the old one, states and check included.
         ok = frame_start(rollback, frame, frame == from) && run_frame(rollback, frame);
     }
-    rollback->game.set_hidden(rollback->game.user, false);
+    rollback->game.set_output(rollback->game.user, RollbackOutput::shown);
+    if (ok)
+    {
+        rollback->wrong = false;   // (only now: a replay that failed is still due)
+    }
     return ok;
 }
 
-bool libretro_rollback_advance(LibretroRollback* rollback)
+RollbackAdvance libretro_rollback_advance(LibretroRollback* rollback)
 {
     if (!libretro_rollback_can_advance(rollback))
     {
         rollback->stats.stalls++;
-        return false;
+        return RollbackAdvance::waits;
     }
     if (!libretro_rollback_correct(rollback) || !frame_start(rollback, rollback->frame, false) ||
         !run_frame(rollback, rollback->frame))
     {
-        return false;
+        return RollbackAdvance::failed;
     }
     rollback->frame++;
-    return true;
+    return RollbackAdvance::ran;
 }
 
 bool libretro_rollback_take_hash(LibretroRollback* rollback, uint32_t* frame, uint64_t* hash)

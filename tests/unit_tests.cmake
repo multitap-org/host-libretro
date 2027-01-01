@@ -13,7 +13,7 @@ set_tests_properties(host_libretro_state_memory PROPERTIES
     FAIL_REGULAR_EXPRESSION "FAIL|${TEST_CORE_ERRORS}")
 
 # Rollback netplay's engine: late inputs replayed, two machines over a bad
-# network, delay mode, a desync repaired, a player gone, the time sync.
+# network, delay mode, a desync repaired, a core that fails, the time sync.
 add_executable(host_libretro_rollback_test tests/rollback_test.cpp)
 target_link_libraries(host_libretro_rollback_test PRIVATE host_test host_libretro)
 multitap_set_project_flags(host_libretro_rollback_test)

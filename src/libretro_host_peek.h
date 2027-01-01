@@ -22,7 +22,7 @@ enum class LibretroCoreError
 {
     none,             // usable
     path_too_long,    // the core's path doesn't fit LIBRETRO_PATH_MAX
-    already_loaded,   // the library is loaded in this process (running?): not peeked, nor loaded a second time
+    already_loaded,   // a host in this process has the core open (running?): not peeked, nor loaded a second time
     cant_load,        // the OS couldn't load the library (no such file, not a library, another architecture, a missing dependency)
     missing_symbol,   // the library loaded but a retro_* function is missing
     api_version,      // retro_api_version() isn't RETRO_API_VERSION
@@ -35,7 +35,11 @@ struct LibretroCoreInfo
     bool     usable = false;                          // false: see `error` (English) and `error_code`
     char     error[LIBRETRO_INFO_TEXT_MAX] = {};
     LibretroCoreError error_code = LibretroCoreError::none;   // set wherever `error` is
-    bool     already_loaded = false;                  // refused: the library is loaded in this process (running?)
+    bool     already_loaded = false;                  // refused: a host in this process has the core open (running?)
+    // The OS still had the library from before, though no host has it open
+    // (some C++ cores stay after they are closed): if its file changed since,
+    // this (or why it isn't usable) is the old one's. Not to be kept as the file's.
+    bool     maybe_old = false;
 
     char     name[LIBRETRO_INFO_TEXT_MAX]    = {};    // retro_system_info.library_name
     char     version[LIBRETRO_INFO_TEXT_MAX] = {};    // library_version
@@ -54,10 +58,10 @@ struct LibretroCoreInfo
 // never retro_init, then unloads it. Same approach as RetroArch's system info
 // probe. Returns false if the file isn't a usable core (info->error says why,
 // info->error_code which case it was).
-// Uses its own temporary host, so other cores can keep running. A core whose
-// library is already loaded in this process (running in another host, however
-// its path is spelled) is refused (info->already_loaded): peeking would run
-// retro_set_environment a second time on the live core.
+// Uses its own temporary host, so other cores can keep running. A core that
+// another host has open (however its path is spelled) is refused
+// (info->already_loaded): peeking would run retro_set_environment a second time
+// on the live core.
 bool libretro_host_peek_core(const char* core_path, LibretroCoreInfo* info);
 
 struct LibretroHost;   // libretro_host.h

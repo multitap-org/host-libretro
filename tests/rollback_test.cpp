@@ -9,8 +9,10 @@
 //     and shuffles packets: a snapshot starts the second one, both end the
 //     same with other depths and delays each, RESET, delay mode, a switch to
 //     it while playing, a longer delay while playing;
-//   - a desync is seen, and a restart from a snapshot repairs it;
-//   - a player who leaves is not waited for any more;
+//   - a desync is seen, and engines made again from a snapshot repair it;
+//   - a state that can't be kept or loaded is a failure, not a wait, and the
+//     replay it cut short is done once it can;
+//   - after a replay, "the same picture" is the replay's;
 //   - snapshots cut or with wrong sizes are refused;
 //   - time sync: the faster clock waits and stops stalling.
 //
@@ -24,6 +26,7 @@
 #include "host_fs.h"
 #include "host_log.h"
 #include "libretro_host.h"
+#include "libretro_host_internal.h"
 #include "libretro_rollback.h"
 #include "test_check.h"
 
@@ -427,7 +430,9 @@ static void test_two_machines(Machine* a, Machine* b)
     for (uint32_t i = 0; i < 4; i++)
     {
         check(same_state(a, b), "the same until the reset");
-        check(libretro_rollback_advance(&a->rollback) && libretro_rollback_advance(&b->rollback), "a frame each");
+        check(libretro_rollback_advance(&a->rollback) == RollbackAdvance::ran &&
+                  libretro_rollback_advance(&b->rollback) == RollbackAdvance::ran,
+              "a frame each");
     }
     check(!same_state(a, b), "the core was reset");
     destroy_both(a, b);
@@ -480,53 +485,171 @@ static void test_desync(Machine* a, Machine* b)
     check(play(a, b, &network, 130, &ticks) && !same_state(a, b), "desync: they part");
     check(a->hash_count == b->hash_count && same_hashes(a, b) == 0, "desync: the checks say so");
 
+    destroy_both(a, b);
     send_game(a, b);
-    machines_reset(a, b);
-    libretro_rollback_restart(&a->rollback);
-    libretro_rollback_restart(&b->rollback);
-    check(play(a, b, &network, FRAMES, &ticks) && same_state(a, b), "desync: a restart repairs it");
+    create_both(a, b, 8, 8);
+    check(play(a, b, &network, FRAMES, &ticks) && same_state(a, b), "desync: starting again repairs it");
     check(same_hashes(a, b) == FRAMES / 30, "desync: every check the same again");
     destroy_both(a, b);
 }
 
-static void test_drop(Machine* a, Machine* b)
+static size_t grown_state_size(void)
 {
-    Network network;
-    uint32_t ticks = 3000;
+    return 64;
+}
+
+static bool refuse_state(const void* data, size_t size)
+{
+    (void)data;
+    (void)size;
+    return false;
+}
+
+// Player 1's pad is late and not the one guessed: the last three frames are to
+// be run again.
+static void guess_wrong(LibretroRollback* rollback)
+{
+    RollbackInput nothing;
+    RollbackInput pressed;
+    pressed.buttons = 0x0F0F;
+    uint32_t from = rollback->frame;
+    for (uint32_t i = 0; i < 3; i++)
+    {
+        libretro_rollback_add_input(rollback, 0, from + i, &nothing);
+        check(libretro_rollback_advance(rollback) == RollbackAdvance::ran, "a frame on a guess");
+    }
+    for (uint32_t i = 0; i < 3; i++)
+    {
+        check(libretro_rollback_add_input(rollback, 1, from + i, &pressed), "what was pressed comes late");
+    }
+    libretro_rollback_add_input(rollback, 0, from + 3, &nothing);
+}
+
+// A core that fails is told from a player who is late, and what the failure
+// left to do is still done once it works.
+static void test_failures(Machine* a, Machine* b)
+{
     send_game(a, b);
     create_both(a, b, 8, 8);
-    a->delay = 1;
-    b->delay = 1;
-    check(play(a, b, &network, 60, &ticks), "drop: two players");
-    // The second one goes silent, holding something.
-    RollbackInput held;
-    held.buttons = 0x0F0F;
-    check(libretro_rollback_add_input(&a->rollback, 1, a->rollback.confirmed_until[1], &held), "drop: its last input");
-    for (uint32_t i = 0; i < 30; i++)
+    guess_wrong(&a->rollback);
+    guess_wrong(&b->rollback);
+    check(libretro_rollback_advance(&b->rollback) == RollbackAdvance::ran, "failures: one where all goes well");
+
+    // The state doesn't load.
+    bool (*load)(const void*, size_t) = a->host.core.retro_unserialize;
+    a->host.core.retro_unserialize = refuse_state;
+    uint64_t stalls = a->rollback.stats.stalls;
+    for (uint32_t i = 0; i < 2; i++)
+    {
+        check(libretro_rollback_advance(&a->rollback) == RollbackAdvance::failed, "failures: a state refused, each time");
+    }
+    check(!libretro_rollback_correct(&a->rollback) && a->rollback.frame == 3 && a->rollback.stats.stalls == stalls,
+          "failures: no frame ran, and it isn't a stall");
+    a->host.core.retro_unserialize = load;
+
+    // The states to keep outgrew their room, in the middle of the replay.
+    size_t (*size)(void) = a->host.core.retro_serialize_size;
+    RollbackInput late;
+    a->rollback.confirmed_until[1] = 1;   // (as if only the first of the three had come: the rest run on a guess)
+    a->host.core.retro_serialize_size = grown_state_size;
+    check(libretro_rollback_advance(&a->rollback) == RollbackAdvance::failed, "failures: a state that outgrew its room");
+    a->host.core.retro_serialize_size = size;
+    late.buttons = 0x0F0F;
+    check(libretro_rollback_add_input(&a->rollback, 1, 1, &late) && libretro_rollback_add_input(&a->rollback, 1, 2, &late),
+          "failures: the other two come");
+
+    check(libretro_rollback_advance(&a->rollback) == RollbackAdvance::ran && same_state(a, b),
+          "failures: once it works the guesses are put right, as where nothing failed");
+
+    // A player who is late is no failure.
+    for (uint32_t i = 0; i < 20; i++)
     {
         RollbackInput input = input_of(0, i);
         libretro_rollback_add_local_input(&a->rollback, 0, &input, 0);
         libretro_rollback_advance(&a->rollback);
     }
-    check(!libretro_rollback_can_advance(&a->rollback), "drop: it stalls");
-    uint32_t from = a->rollback.confirmed_until[1];
-    check(!libretro_rollback_drop_player(&a->rollback, 1, from - 1), "drop: not before what it has");
-    uint64_t rollbacks = a->rollback.stats.rollbacks;
-    check(libretro_rollback_drop_player(&a->rollback, 1, from) && libretro_rollback_can_advance(&a->rollback),
-          "drop: nobody waits any more");
-    check(libretro_rollback_correct(&a->rollback) && a->rollback.stats.rollbacks == rollbacks + 1,
-          "drop: the guesses since are replayed with nothing pressed");
-    uint32_t before = a->rollback.frame;
-    for (uint32_t i = 0; i < 50; i++)
-    {
-        RollbackInput input = input_of(0, i);
-        libretro_rollback_add_local_input(&a->rollback, 0, &input, 0);
-        check(libretro_rollback_advance(&a->rollback), "drop: it plays on alone");
-    }
-    check(a->rollback.frame == before + 50, "drop: every frame");
-    check(libretro_rollback_add_input(&a->rollback, 1, from, &held) && a->rollback.confirmed_until[1] == from,
-          "drop: a late packet of theirs changes nothing");
+    check(libretro_rollback_advance(&a->rollback) == RollbackAdvance::waits, "failures: a late player is waited for");
+
+    // Created again, the engine has room for the state as it is now.
+    libretro_rollback_destroy(&a->rollback);
+    a->host.core.retro_serialize_size = grown_state_size;
+    RollbackConfig config;
+    check(libretro_rollback_create(&a->rollback, &a->host, &config), "failures: the engine is made again");
+    guess_wrong(&a->rollback);
+    check(libretro_rollback_advance(&a->rollback) == RollbackAdvance::ran, "failures: and it has the room");
+    a->host.core.retro_serialize_size = size;
     destroy_both(a, b);
+}
+
+// ---------------------------------------------------------------------------
+// The picture after a replay
+// ---------------------------------------------------------------------------
+
+// The test core with a still screen: player 1's buttons, sent as a picture when
+// they aren't the ones it sent last, and as NULL (the same picture) when they
+// are. Every frame has a sound.
+struct StillScreen
+{
+    void (*run)(void) = nullptr;   // the core's own
+    bool     obeys = false;        // it draws nothing in a frame whose picture isn't asked for
+    uint32_t sent = UINT32_MAX;
+    uint32_t asked = 0;            // frames whose picture was asked for
+};
+
+static StillScreen g_still;
+
+static void still_screen_run(void)
+{
+    g_still.run();
+    libretro_host_audio_sample_callback(1, 1);
+    int flags = 0;
+    libretro_host_environment_callback(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &flags);
+    g_still.asked += (flags & 1) != 0 ? 1u : 0u;
+    if (g_still.obeys && (flags & 1) == 0)
+    {
+        return;
+    }
+    uint32_t picture = libretro_host_current()->input.joypad_buttons[1];
+    bool same = picture == g_still.sent;
+    g_still.sent = picture;
+    libretro_host_video_refresh_callback(same ? nullptr : &picture, 1, 1, sizeof(picture));
+}
+
+static uint32_t picture_of(const LibretroHost* host)
+{
+    uint32_t pixel = 0;
+    if (host->video.pixels != nullptr)
+    {
+        std::memcpy(&pixel, host->video.pixels, sizeof(pixel));
+    }
+    return pixel & 0x00FFFFFFu;
+}
+
+// After a replay the core says "the same picture" and means the replay's.
+static void test_still_screen(LibretroHost* host, bool obeys)
+{
+    g_still = StillScreen{};
+    g_still.run = host->core.retro_run;
+    g_still.obeys = obeys;
+    host->core.retro_set_video_refresh(nullptr);   // (its own picture, another one each frame)
+    host->core.retro_run = still_screen_run;
+    LibretroRollback* rollback = new LibretroRollback{};
+    RollbackConfig config;
+    check(libretro_rollback_create(rollback, host, &config), "still screen: rollback created");
+    guess_wrong(rollback);
+    check(picture_of(host) == 0 && host->stats.video_duplicates > 0, "still screen: the guess's picture, sent once");
+    uint64_t pictures = host->stats.video_frames;
+    uint64_t serial = host->video.serial;
+    g_still.asked = 0;
+    check(libretro_rollback_correct(rollback) && g_still.asked == 1, "still screen: of the frames run again only the last is asked to draw");
+    check(host->audio.frames == 0 && host->stats.video_frames == pictures, "still screen: none of them is heard, or counted as shown");
+    check(libretro_rollback_advance(rollback) == RollbackAdvance::ran && host->audio.frames == 1, "still screen: the next one is heard");
+    check(host->stats.video_frames == pictures, "still screen: and it says: the same picture");
+    check(picture_of(host) == 0x0F0F && host->video.serial != serial, "still screen: which is the one of the frames run again");
+    libretro_rollback_destroy(rollback);
+    delete rollback;
+    host->core.retro_run = g_still.run;
+    host->core.retro_set_video_refresh(libretro_host_video_refresh_callback);
 }
 
 static void test_snapshots(Machine* a, Machine* b)
@@ -632,7 +755,9 @@ int main(int argc, char** argv)
         test_two_machines(a, b);
         test_delay_mode(a, b);
         test_desync(a, b);
-        test_drop(a, b);
+        test_failures(a, b);
+        test_still_screen(&a->host, false);
+        test_still_screen(&a->host, true);
         test_snapshots(a, b);
         test_time_sync(a, b);
     }

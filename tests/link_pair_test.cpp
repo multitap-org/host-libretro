@@ -253,7 +253,7 @@ static void test_late_inputs(const std::vector<uint8_t>* solo, uint64_t referenc
             {
                 RollbackInput input = input_of(i, rollback->frame);
                 libretro_rollback_add_input(rollback, i, rollback->frame, &input);
-                check(libretro_rollback_advance(rollback), "late inputs: no input is later than the depth");
+                check(libretro_rollback_advance(rollback) == RollbackAdvance::ran, "late inputs: no input is later than the depth");
             }
             taken[i] = libretro_rollback_take_hash(rollback, &frames[i], &hashes[i]);
         }
@@ -373,9 +373,13 @@ static void test_hidden(const std::vector<uint8_t>* solo)
     check(machine_begin(machine, solo), "hidden: begins");
     game.set_played(game.user, true);
     check(machine->hosts[0].hidden && !machine->hosts[1].hidden, "the other player's console is hidden");
-    game.set_hidden(game.user, true);
-    check(machine->hosts[0].hidden && machine->hosts[1].hidden, "a frame run again draws neither");
-    game.set_hidden(game.user, false);
+    game.set_output(game.user, RollbackOutput::replayed);
+    check(machine->hosts[0].hidden && machine->hosts[1].hidden, "a frame run again shows neither");
+    game.set_output(game.user, RollbackOutput::replayed_last);
+    check(machine->hosts[1].hidden && machine->hosts[1].hidden_picture == LibretroHiddenPicture::drawn &&
+              machine->hosts[0].hidden_picture == LibretroHiddenPicture::dropped,
+          "the last one run again draws one's own, never the other's");
+    game.set_output(game.user, RollbackOutput::shown);
     check(machine->hosts[0].hidden && !machine->hosts[1].hidden, "and after it, one's own again");
     game.set_played(game.user, false);
     check(!machine->hosts[0].hidden && !machine->hosts[1].hidden, "none once it isn't played");

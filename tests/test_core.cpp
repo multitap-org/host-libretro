@@ -23,6 +23,8 @@
 //                             so the host must refuse to load it.
 //   test_core_api_version     built with TEST_CORE_API_VERSION=0: reports
 //                             another libretro API version, refused too.
+//   test_core_second          built with TEST_CORE_SECOND: another name, for
+//                             frontend-libretro's test of an updated core.
 //
 // Global state is normal for a libretro core (the API has no instance
 // pointer), so this file uses file-local statics on purpose.
@@ -195,7 +197,11 @@ unsigned retro_api_version(void)
 
 void retro_get_system_info(retro_system_info* info)
 {
+#if defined(TEST_CORE_SECOND)
+    info->library_name     = "multitap second core";
+#else
     info->library_name     = "multitap test core";
+#endif
     info->library_version  = "1";
     info->valid_extensions = "bin|txt";
     info->need_fullpath    = false;

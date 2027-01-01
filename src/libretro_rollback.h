@@ -12,10 +12,9 @@
 // input hasn't arrived yet is predicted to hold what they last held (the
 // last confirmed input). When the real input arrives and differs from what
 // was predicted, the state saved at the start of that frame is loaded and
-// the frames since are run again, hidden (no picture, no sound; or drawn
-// and dropped for cores whose logic needs video, RollbackConfig's
-// replay_video: snes9x on Donkey Kong Country), before the next frame is
-// shown.
+// the frames since are run again, hidden (RollbackOutput; or drawn for cores
+// whose logic needs video, RollbackConfig's replay_video: snes9x on Donkey
+// Kong Country), before the next frame is shown.
 //
 // The engine never runs more than `depth` frames past the oldest frame some
 // player hasn't confirmed: libretro_rollback_can_advance says when the
@@ -32,13 +31,14 @@
 // RESET is part of an input (RollbackInput::events), so it happens at the same
 // frame everywhere and a replay repeats it.
 //
-// Frames count from 0 at create and at every restart. A restart (a player
-// joining, or a desync repaired) begins at the state the core is in; the
+// Frames count from 0 at create. To begin again (a player joining, or a desync
+// repaired) the engine is created again, at the state the core is in; the
 // snapshot functions carry that state to another machine.
 //
 // The states are allocated once, at create (what RollbackGame::state_room says
 // then): a core whose state grows later fails the next save (logged), and
-// the frontend falls back. Nothing is allocated per frame.
+// libretro_rollback_advance says so: an engine created again has the room.
+// Nothing is allocated per frame.
 
 #include <cstddef>
 #include <cstdint>
@@ -67,7 +67,7 @@ struct RollbackConfig
 {
     uint32_t players = 2;          // ports 0..players-1, one player each
     uint32_t depth = 8;            // 0 (delay mode: nothing guessed, no states) .. ROLLBACK_MAX_DEPTH
-    bool     replay_video = false; // replays drawn (and dropped) instead of hidden
+    bool     replay_video = false; // replays run as shown frames do, instead of hidden
     uint32_t hash_every = 60;      // frames between two desync checks (the same on every machine)
     bool     hash_state = false;   // check the core's state even if it shows its RAM (the same on every machine)
 };
@@ -78,6 +78,15 @@ struct RollbackStats
     uint64_t frames_replayed = 0;
     uint32_t deepest = 0;          // frames gone back at most
     uint64_t stalls = 0;           // advances refused: a player too far behind
+};
+
+// What comes of the picture and the sound of the frames that run next.
+enum class RollbackOutput
+{
+    shown,         // both, as always
+    replayed,      // a frame run again: no sound (it was heard the first time) and no picture asked for
+    replayed_last, // the last one of them: no sound, but drawn. The core may send no picture for the
+                   // frame shown next, which means it is this one's
 };
 
 // What the engine moves. Each function gets `user`; one that fails logs why.
@@ -95,8 +104,7 @@ struct RollbackGame
     bool (*hash_ram)(void* user, uint64_t* hash) = nullptr;
     // It is played by the engine from now on, or no more.
     void (*set_played)(void* user, bool played) = nullptr;
-    // The frames that come are replayed ones: no picture, no sound.
-    void (*set_hidden)(void* user, bool hidden) = nullptr;
+    void (*set_output)(void* user, RollbackOutput output) = nullptr;
 };
 
 struct LibretroRollback
@@ -121,11 +129,6 @@ struct LibretroRollback
     bool           wrong = false;  // a prediction turned out wrong: replay from `wrong_from`
     uint32_t       wrong_from = 0;
 
-    // Players that left (libretro_rollback_drop_player): nothing pressed from
-    // that frame on.
-    bool           dropped[ROLLBACK_MAX_PLAYERS] = {};
-    uint32_t       dropped_from[ROLLBACK_MAX_PLAYERS] = {};
-
     // The desync check: the hash taken at the start of `hash_frame`, replaced
     // when a replay goes over it, handed out once that frame can't change.
     std::vector<uint8_t> hash_buffer;   // a state only to hash (no RAM shown, or hash_state)
@@ -147,6 +150,9 @@ enum class RollbackSupport
 
 RollbackSupport libretro_rollback_support(LibretroHost* host);
 
+// RollbackGame::set_output for one core's host.
+void libretro_rollback_host_output(LibretroHost* host, RollbackOutput output);
+
 // Starts at the core's current state, as frame 0. False (logged) if the
 // config is out of range, no game runs, or the core can't save states and
 // depth isn't 0.
@@ -154,10 +160,6 @@ bool libretro_rollback_create(LibretroRollback* rollback, LibretroHost* host, co
 // The same over any game; what `game` points to must outlive the engine.
 bool libretro_rollback_create_game(LibretroRollback* rollback, const RollbackGame* game, const RollbackConfig* config);
 void libretro_rollback_destroy(LibretroRollback* rollback);
-
-// Begins again at the state the core is in now, as frame 0: every input and
-// kept state is forgotten, dropped players are back, the stats go on.
-void libretro_rollback_restart(LibretroRollback* rollback);
 
 // The game as it is now, for another machine to go on from: the core's save
 // RAM and clock (not every core keeps them in its state) and its state.
@@ -199,24 +201,25 @@ bool libretro_rollback_input(const LibretroRollback* rollback, uint32_t player, 
 // Whether the next frame may run: no player is `depth` frames or more behind.
 bool libretro_rollback_can_advance(const LibretroRollback* rollback);
 
-// Replays what a late input changed (if anything), then runs the next frame
-// shown. False if it may not advance (counted as a stall) or the core failed
-// (libretro_rollback_can_advance tells them apart).
-bool libretro_rollback_advance(LibretroRollback* rollback);
+enum class RollbackAdvance
+{
+    ran,
+    waits,    // it may not: another player's inputs are still to come (counted as a stall)
+    failed,   // a state couldn't be kept or loaded, or a frame didn't run (logged): waiting won't help
+};
+
+// Replays what a late input changed (if anything), then runs the next frame shown.
+RollbackAdvance libretro_rollback_advance(LibretroRollback* rollback);
 
 // Only the replay: brings the frames already run in line with every input
-// confirmed so far, without running a new one (advance does it first).
+// confirmed so far, without running a new one (advance does it first). False
+// (logged) if it failed: the replay is still due then.
 bool libretro_rollback_correct(LibretroRollback* rollback);
 
 // How far it may guess from now on, up to the depth at create; 0 switches to
 // delay mode. Frames already guessed are still put right. False if there is no
 // room for that many states.
 bool libretro_rollback_set_depth(LibretroRollback* rollback, uint32_t depth);
-
-// A player left: from `from` on they press nothing and nobody waits for them.
-// Every machine must use the same frame: the first one the host has no input
-// for. False if this machine already has their input for that frame.
-bool libretro_rollback_drop_player(LibretroRollback* rollback, uint32_t player, uint32_t from);
 
 // The next desync check, once per `hash_every` frames (frame 0 included):
 // the frame, and a hash of the game at its start, when every input before it

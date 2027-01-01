@@ -10,12 +10,15 @@
 //   3. load every spelling in a second host: must fail with already_loaded;
 //   4. the loaded core must still run frames;
 //   5. after unloading, peeking those spellings works again, and so does
-//      loading them in the second host, one after the other.
+//      loading them in the second host, one after the other;
+//   6. a library still in memory that no host has open is peeked, and the
+//      answer says that it may be an older file's (maybe_old).
 //
 // Exit code 0 = all checks passed. Each failure is printed.
 
 #include <cstdio>
 
+#include "dynamic_library.h"
 #include "libretro_host.h"
 #include "test_check.h"
 
@@ -96,10 +99,16 @@ int main(int argc, char** argv)
     {
         LibretroCoreInfo info = {};
         bool peeked = libretro_host_peek_core(argv[i], &info);
-        check(peeked && !info.already_loaded, "peek after unload works", argv[i]);
+        check(peeked && !info.already_loaded && !info.maybe_old, "peek after unload works", argv[i]);
         check(info.error_code == LibretroCoreError::none, "a usable core's code is none", argv[i]);
         std::printf("peek %s after unload: %s\n", argv[i], peeked ? info.name : info.error);
     }
+
+    DynamicLibrary stays;
+    check(dynamic_library_open(&stays, argv[1]), "keep the library in memory", argv[1]);
+    LibretroCoreInfo info = {};
+    check(libretro_host_peek_core(argv[1], &info) && info.maybe_old, "a library that stayed is peeked, and told", argv[1]);
+    dynamic_library_close(&stays);
 
     return test_result("peek loaded");
 }

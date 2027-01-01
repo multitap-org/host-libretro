@@ -24,6 +24,14 @@ target_compile_definitions(test_core_api_version PRIVATE TEST_CORE_API_VERSION=0
 set_target_properties(test_core_api_version PROPERTIES PREFIX "" OUTPUT_NAME "test_core_api_version_libretro")
 multitap_set_project_flags(test_core_api_version)
 
+# Same core with another name: the next version of it, for frontend-libretro's catalog test.
+add_library(test_core_second MODULE tests/test_core.cpp)
+target_link_libraries(test_core_second PRIVATE libretro_api)
+target_include_directories(test_core_second PRIVATE src)
+target_compile_definitions(test_core_second PRIVATE TEST_CORE_SECOND=1)
+set_target_properties(test_core_second PROPERTIES PREFIX "" OUTPUT_NAME "test_core_second_libretro")
+multitap_set_project_flags(test_core_second)
+
 set(TEST_CONTENT_GOOD "${CMAKE_CURRENT_BINARY_DIR}/test_content_good.bin")
 set(TEST_CONTENT_BAD  "${CMAKE_CURRENT_BINARY_DIR}/test_content_bad.bin")
 file(WRITE "${TEST_CONTENT_GOOD}" "MULTITAP test content\n")

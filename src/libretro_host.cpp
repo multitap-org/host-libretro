@@ -175,7 +175,7 @@ bool libretro_host_load_core(LibretroHost* host, const char* core_path, const Li
     host->core_run_ahead_max = 0;   // a core offers its run-ahead again at init
     host->serialization_quirks = 0;
     host->calendar_asked = false;
-    host->hidden = false;
+    libretro_host_set_hidden(host, false);
     host->savestate_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
     host->text_input = LibretroTextInput{};
     // Also before set_environment: that's where cores declare their options.
@@ -603,6 +603,13 @@ void libretro_host_set_fast_forward(LibretroHost* host, bool fast_forwarding)
 void libretro_host_set_hidden(LibretroHost* host, bool hidden)
 {
     host->hidden = hidden;
+    host->hidden_picture = LibretroHiddenPicture::dropped;
+}
+
+void libretro_host_set_hidden_again(LibretroHost* host, LibretroHiddenPicture picture)
+{
+    host->hidden = true;
+    host->hidden_picture = picture;
 }
 
 void libretro_host_set_savestate_context(LibretroHost* host, retro_savestate_context context)

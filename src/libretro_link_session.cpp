@@ -1511,13 +1511,6 @@ static size_t state_size(const LibretroLinkSession* session)
            direct_state_size(&session->direct[session->turn_console]);
 }
 
-size_t libretro_link_session_state_size(LibretroLinkSession* session)
-{
-    session_lock(session);
-    std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
-    return at_edge(session) ? state_size(session) : 0;
-}
-
 // The direct link's two ends, the bus's first console first: a state has them
 // in the same order whichever console leads on the device that saved it.
 static void direct_in_order(LibretroLinkSession* session, LibretroLinkDirect* pair[2])

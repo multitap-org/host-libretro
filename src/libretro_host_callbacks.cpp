@@ -92,8 +92,10 @@ void RETRO_CALLCONV libretro_host_video_refresh_callback(const void* data, unsig
         return;
     }
 
-    // A hidden frame (rollback, run-ahead): nothing to show, nothing to copy.
-    if (host->hidden)
+    // A hidden frame: nothing to show, nothing to copy. But one a rollback runs
+    // again is kept if the core sends it: a NULL in the frame shown after it means
+    // that picture, not the one from before the rollback.
+    if (host->hidden && host->hidden_picture == LibretroHiddenPicture::dropped)
     {
         return;
     }
@@ -101,7 +103,7 @@ void RETRO_CALLCONV libretro_host_video_refresh_callback(const void* data, unsig
     // NULL = "same image as last frame" (we said yes to GET_CAN_DUPE). Keep the old copy.
     if (data == nullptr)
     {
-        host->stats.video_duplicates++;
+        host->stats.video_duplicates += host->hidden ? 0 : 1;
         return;
     }
 
@@ -127,7 +129,7 @@ void RETRO_CALLCONV libretro_host_video_refresh_callback(const void* data, unsig
         return;
     }
     host->video.views = host->views_pending;
-    host->stats.video_frames++;
+    host->stats.video_frames += host->hidden ? 0 : 1;   // (the frames shown)
 }
 
 // Both audio callbacks copy into host->audio (the core's pointer is only valid
