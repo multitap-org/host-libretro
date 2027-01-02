@@ -22,7 +22,7 @@ bool libretro_host_state_path(const LibretroHost* host, uint32_t slot, char* out
 {
     char extension[32] = {};
     std::snprintf(extension, sizeof(extension), ".state%u", slot);
-    return libretro_host_game_file_path(host, host->states_directory, extension, out, out_size);
+    return libretro_host_state_file_path(host, extension, out, out_size);
 }
 
 // The largest state we accept from a core. The size comes from the core: a

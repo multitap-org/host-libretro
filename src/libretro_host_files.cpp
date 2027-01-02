@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include "host_fs.h"
+#include "host_hash.h"
 #include "host_log.h"
 #include "libretro_host_internal.h"
 
@@ -61,10 +62,11 @@ static bool core_file_path(const LibretroHost* host, const char* directory, cons
     return written > 0 && static_cast<size_t>(written) < out_size;
 }
 
-// <directory>/<core>/<game><extension>, the game being host->game_name.
-bool libretro_host_game_file_path(const LibretroHost* host, const char* directory, const char* extension, char* out, size_t out_size)
+// <states>/<core, or the folder given>/<game><extension>, the game being host->game_name.
+bool libretro_host_state_file_path(const LibretroHost* host, const char* extension, char* out, size_t out_size)
 {
-    return core_file_path(host, directory, nullptr, host->game_name, extension, out, out_size);
+    const char* folder = host->states_folder_set ? host->states_folder : nullptr;
+    return core_file_path(host, host->states_directory, folder, host->game_name, extension, out, out_size);
 }
 
 // The folder SRAM / RTC go in: SCOPED SAVES' when given, else <core>.
@@ -202,6 +204,17 @@ void libretro_host_set_special_memory_files(LibretroHost* host, const LibretroSu
     }
 }
 
+static uint64_t memory_hash(const void* data, size_t size)
+{
+    const uint8_t* bytes = static_cast<const uint8_t*>(data);
+    uint64_t hash = host_hash_mix(HOST_HASH_START, size);
+    for (size_t i = 0; i < size; i++)
+    {
+        hash = host_hash_mix(hash, bytes[i]);
+    }
+    return hash;
+}
+
 // Right after the game loads: the memory pointers are valid from then on.
 void libretro_host_load_memory_regions(LibretroHost* host)
 {
@@ -221,6 +234,8 @@ void libretro_host_load_memory_regions(LibretroHost* host)
         if (access == HostFsAccess::missing)
         {
             host_log(LogLevel::info, "%s: %zu bytes, no %s yet (new game)", file->label, size, file->path);
+            file->known = true;
+            file->known_hash = memory_hash(data, size);
             continue;
         }
 
@@ -241,6 +256,9 @@ void libretro_host_load_memory_regions(LibretroHost* host)
         size_t copy = file_size < size ? file_size : size;
         std::memcpy(data, file_data, copy);
         delete[] file_data;
+        file->known = true;
+        file->known_hash = memory_hash(data, size);
+        file->in_file = true;
         if (file_size != size)
         {
             host_log(LogLevel::warning, "%s: %s has %zu bytes, the core has %zu; loaded %zu", file->label, file->path,
@@ -282,7 +300,7 @@ bool libretro_host_save_memory(LibretroHost* host)
     bool ok = true;
     for (size_t i = 0; i < host->memory_files.size(); i++)
     {
-        const LibretroMemoryFile* file = &host->memory_files[i];
+        LibretroMemoryFile* file = &host->memory_files[i];
         size_t size = 0;
         void* data = libretro_host_memory_region(host, file->type, &size);
         if (data == nullptr)
@@ -294,8 +312,17 @@ bool libretro_host_save_memory(LibretroHost* host)
             host_log(LogLevel::warning, "%s: not writing %s (it could not be read at load)", file->label, file->path);
             continue;
         }
+        uint64_t hash = memory_hash(data, size);
+        // (A file that was there and went away meanwhile is written again.)
+        if (file->known && hash == file->known_hash && (!file->in_file || host_fs_exists(file->path)))
+        {
+            continue;
+        }
         if (host_fs_write_file(file->path, data, size))
         {
+            file->known = true;
+            file->known_hash = hash;
+            file->in_file = true;
             host_log(LogLevel::info, "%s: wrote %zu bytes to %s", file->label, size, file->path);
         }
         else

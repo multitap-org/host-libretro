@@ -104,6 +104,8 @@ struct LibretroHostConfig
     // nullptr = <core> as above, "" = saves_directory itself, or any
     // relative path ("<core>/<game>", a content folder's name).
     const char* saves_folder = nullptr;
+    // The same for the savestates, under states_directory: nullptr = <core>.
+    const char* states_folder = nullptr;
 
     // Highest core options version we tell the core about (GET_CORE_OPTIONS_VERSION):
     // 2 = v2, 1 = v1, 0 = don't answer at all, like a frontend from before
@@ -169,6 +171,12 @@ struct LibretroMemoryFile
     // permission on its folder, host_fs_access): the core holds blank RAM,
     // and saving would overwrite the player's real save with it.
     bool     skip_save = false;
+    // What the region held when it was loaded, or last written: the same
+    // again is not written, so a save's date is when the player last saved,
+    // and a game that never saved leaves no file.
+    bool     known = false;
+    uint64_t known_hash = 0;
+    bool     in_file = false;   // ...and the file has it
 };
 
 // One content file of a subsystem start (libretro_host_load_game_special).
@@ -211,6 +219,8 @@ struct LibretroHost
     char files_core_name[LIBRETRO_PATH_MAX]  = {};   // LibretroHostConfig::files_core_name
     char saves_folder[LIBRETRO_PATH_MAX]     = {};   // LibretroHostConfig::saves_folder, when given
     bool saves_folder_set                    = false;
+    char states_folder[LIBRETRO_PATH_MAX]    = {};   // LibretroHostConfig::states_folder, when given
+    bool states_folder_set                   = false;
     char content_path[LIBRETRO_PATH_MAX]     = {};
 
     // Content loaded into memory (when the core doesn't need a path).
@@ -446,8 +456,9 @@ bool libretro_core_short_name(const char* core_path, char* out, size_t out_size)
 bool libretro_join_game_names(const std::vector<std::string>* names, char* out, size_t out_size);
 
 // Writes the core's save RAM (and RTC, if any) to <saves_directory>/<saves folder>/<game>.srm
-// (.rtc) now. Also done automatically when the game is unloaded; call this too
-// every so often so a crash loses little. Returns false if anything failed (logged).
+// (.rtc) now, if it changed since it was loaded or last written. Also done
+// automatically when the game is unloaded; call this too every so often so a
+// crash loses little. Returns false if anything failed (logged).
 bool libretro_host_save_memory(LibretroHost* host);
 
 // A save file of this game (SRAM, RTC, a subsystem cart's) is there but could

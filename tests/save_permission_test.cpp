@@ -18,6 +18,7 @@
 #include "host_fs.h"
 #include "host_log.h"
 #include "libretro_host.h"
+#include "libretro_host_internal.h"
 #include "test_check.h"
 
 // Is the file at `path` exactly `size` bytes of `expected`?
@@ -76,7 +77,23 @@ int main(int argc, char** argv)
     check(!libretro_host_load_state(host, 2) && !libretro_host_state_unreadable(host, 2),
           "a missing slot is empty, not unreadable");
     libretro_host_unload_game(host);
+    check(!host_fs_exists(srm.c_str()), "a game that never saved leaves no file");
+    check(libretro_host_load_game(host, nullptr), "the game again");
+    size_t size = 0;
+    uint8_t* memory = static_cast<uint8_t*>(libretro_host_memory_region(host, RETRO_MEMORY_SAVE_RAM, &size));
+    check(memory != nullptr && size > 0, "the core has save RAM");
+    memory[0] = static_cast<uint8_t>(memory[0] + 1u);
+    libretro_host_unload_game(host);
     check(host_fs_exists(srm.c_str()), "the save RAM was written at unload");
+    check(host_fs_set_mtime(srm.c_str(), 1700000000) && libretro_host_load_game(host, nullptr), "and again");
+    libretro_host_unload_game(host);
+    uint64_t bytes = 0;
+    uint64_t modified = 0;
+    check(host_fs_file_info(srm.c_str(), &bytes, &modified) && modified == 1700000000, "an unchanged save keeps its date");
+    check(libretro_host_load_game(host, nullptr), "and once more");
+    host_fs_remove_file(srm.c_str());
+    libretro_host_unload_game(host);
+    check(host_fs_exists(srm.c_str()), "one that went away while it ran is written again");
 
     // The player's save, then its folder closed.
     uint8_t kept[32];

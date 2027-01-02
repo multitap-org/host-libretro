@@ -29,7 +29,7 @@ LibretroCoreError libretro_host_open_core(LibretroHost* host, unsigned* api_vers
 void* libretro_host_memory_region(LibretroHost* host, unsigned id, size_t* size);
 
 // libretro_host_files.cpp
-bool libretro_host_game_file_path(const LibretroHost* host, const char* directory, const char* extension, char* out, size_t out_size);
+bool libretro_host_state_file_path(const LibretroHost* host, const char* extension, char* out, size_t out_size);
 bool libretro_host_set_game_name(LibretroHost* host);
 bool libretro_host_set_special_game_name(LibretroHost* host);
 void libretro_host_set_memory_files(LibretroHost* host);
