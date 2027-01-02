@@ -52,33 +52,26 @@ set_tests_properties(host_libretro_test_libretro_sample_rate PROPERTIES
     PASS_REGULAR_EXPRESSION "48000 Hz -> 640x480 @ 60 fps, 32000 Hz, SET_SYSTEM_AV_INFO accepted.*Ran 60 frames: 60 video frames \\(640x480\\), 0 duplicates, 0 video errors, 3(1999|2000) audio frames"
     FAIL_REGULAR_EXPRESSION "${TEST_CORE_ERRORS}|REJECTED")
 
-# Save RAM: the host writes it on unload and loads it back on the next run.
-# Test libretro exposes a 60-byte block; untouched, the core reports it as "empty".
+# Save RAM: Test libretro exposes a 60-byte block and leaves it as it is, so
+# the host writes no file (one that changed is written: save_permission_test).
 set(SRAM_DIR "${CMAKE_CURRENT_BINARY_DIR}/sram-test")
 add_test(NAME host_libretro_sram_clean COMMAND ${CMAKE_COMMAND} -E rm -rf "${SRAM_DIR}")
 set_tests_properties(host_libretro_sram_clean PROPERTIES FIXTURES_SETUP sram_clean)
 
-add_test(NAME host_libretro_sram_first_run
+add_test(NAME host_libretro_sram_untouched
          COMMAND libretro_core_info --data-dir "${SRAM_DIR}" --frames 2 $<TARGET_FILE:test_libretro>)
-set_tests_properties(host_libretro_sram_first_run PROPERTIES
+set_tests_properties(host_libretro_sram_untouched PROPERTIES
     FIXTURES_REQUIRED sram_clean
-    FIXTURES_SETUP sram_written
-    PASS_REGULAR_EXPRESSION "SRAM: 60 bytes, no [^\n]*test\\.srm yet.*SRAM: wrote 60 bytes"
-    FAIL_REGULAR_EXPRESSION "${TEST_CORE_ERRORS}|REJECTED")
-
-add_test(NAME host_libretro_sram_reload
-         COMMAND libretro_core_info --data-dir "${SRAM_DIR}" --frames 2 $<TARGET_FILE:test_libretro>)
-set_tests_properties(host_libretro_sram_reload PROPERTIES
-    FIXTURES_REQUIRED sram_written
-    PASS_REGULAR_EXPRESSION "SRAM: loaded 60 bytes.*save RAM: empty"
-    FAIL_REGULAR_EXPRESSION "${TEST_CORE_ERRORS}|REJECTED|CORRUPTED")
+    PASS_REGULAR_EXPRESSION "SRAM: 60 bytes, no [^\n]*test\\.srm yet"
+    FAIL_REGULAR_EXPRESSION "${TEST_CORE_ERRORS}|REJECTED|SRAM: wrote")
 
 # Junk in the .srm must be noticed by the core, not silently accepted.
 set(SRAM_BAD_DIR "${CMAKE_CURRENT_BINARY_DIR}/sram-bad-test")
 file(WRITE "${SRAM_BAD_DIR}/saves/test/test.srm" "this is not the save RAM layout Test libretro writes!!!!!!!!")
 add_test(NAME host_libretro_sram_corrupted
          COMMAND libretro_core_info --data-dir "${SRAM_BAD_DIR}" --frames 1 $<TARGET_FILE:test_libretro>)
-set_tests_properties(host_libretro_sram_corrupted PROPERTIES PASS_REGULAR_EXPRESSION "save RAM: CORRUPTED")
+set_tests_properties(host_libretro_sram_corrupted PROPERTIES
+    PASS_REGULAR_EXPRESSION "SRAM: loaded 60 bytes.*save RAM: CORRUPTED")
 
 # An .srm that exists but cannot be read (here: a directory in its place)
 # must not be written over with blank RAM at unload: the run says it skips it.
