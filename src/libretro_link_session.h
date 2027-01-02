@@ -350,6 +350,12 @@ bool libretro_link_session_start_console(LibretroLinkSession* session, uint32_t 
 void libretro_link_session_stop_console(LibretroLinkSession* session, uint32_t console);
 void libretro_link_session_finish_console(LibretroLinkSession* session, uint32_t console);
 
+// Follower `console` joined and waits for the leader's next frame, asked from
+// the leader's thread between two of its own: nothing of its core runs until
+// then, so its save memory may be read from there. False at free pace, where a
+// follower runs on by itself.
+bool libretro_link_session_waits(LibretroLinkSession* session, uint32_t console);
+
 // --- The consoles' state together (rollback over two linked consoles) --------
 //
 // For the leader and one follower taking turns, called from the leader's

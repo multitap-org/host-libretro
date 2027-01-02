@@ -797,6 +797,7 @@ int main()
     if (start_followers(1, 0))
     {
         run_linked(1);
+        check(!libretro_link_session_waits(&g_session, 1), "at free pace a follower isn't said to wait");
         // A leader stopped between frames (a menu) holds the follower: once
         // it has heard the leader's last frames (a busy machine takes a
         // while), it stops too.

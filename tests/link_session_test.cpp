@@ -242,6 +242,7 @@ static bool run_linked(FakeCore* const* followers, uint32_t count, LibretroLinkR
     // Not linked until one joins: a follower still loading leaves the
     // leader's states and rewind alone.
     check(!libretro_link_session_has_follower(&g_session), "a follower not yet joined doesn't link the leader");
+    check(!libretro_link_session_waits(&g_session, consoles[0]), "nor does it wait");
     for (uint32_t i = 0; i < count; i++)
     {
         if (!libretro_link_session_start_console(&g_session, consoles[i], run, follower_entry, &runs[i]))
@@ -270,6 +271,7 @@ static bool run_linked(FakeCore* const* followers, uint32_t count, LibretroLinkR
     // Between leader frames: the followers stand at an edge.
     for (uint32_t i = 0; i < count; i++)
     {
+        check(libretro_link_session_waits(&g_session, consoles[i]), "a follower waits between the leader's frames");
         libretro_link_session_finish_console(&g_session, consoles[i]);
     }
     check(!libretro_link_session_has_follower(&g_session), "followers that left no longer link the leader");
@@ -441,6 +443,7 @@ int main()
     {
         fake_frame(&g_leader);
     }
+    check(libretro_link_session_waits(&g_session, turns_console), "one taking turns waits too");
     libretro_link_session_finish_console(&g_session, turns_console);
     check(g_session.run == LibretroLinkRun::thread, "after turns, followers run on threads again");
     check_in_step(&g_third_follower, "the follower taking turns ran in step");

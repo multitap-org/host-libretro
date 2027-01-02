@@ -442,6 +442,16 @@ static bool free_pace(const LibretroLinkSession* session)
     return leader->netpacket_given && !leader->interface_given && !session->direct_wanted;
 }
 
+bool libretro_link_session_waits(LibretroLinkSession* session, uint32_t console)
+{
+    session_lock(session);
+    std::lock_guard<std::mutex> guard(session->lock, std::adopt_lock);
+    const LibretroLinkConsole* leader = &session->consoles[0];
+    const LibretroLinkConsole* follower = &session->consoles[console];
+    return console > 0 && session->bus != nullptr && !session->released && !free_pace(session) && !leader->in_frame &&
+           follower->joined && !follower->in_frame && follower->first_frame == leader->frames_started;
+}
+
 // A joined follower hasn't finished the leader's frame `frame` yet.
 static bool follower_behind(const LibretroLinkSession* session, uint64_t frame)
 {
